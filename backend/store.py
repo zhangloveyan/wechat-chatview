@@ -19,7 +19,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DATA_DIR = HERE / "data"
+DATA_DIR = HERE.parent / "runtime" / "data"
 RESULTS_PATH = DATA_DIR / "results.json"
 TASKS_PATH = DATA_DIR / "tasks.json"
 

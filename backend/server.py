@@ -39,8 +39,10 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 import ai
 import store
 from sync import MCP, Syncer, default_source
-WEB = Path(__file__).resolve().parent / "web"
+ROOT = Path(__file__).resolve().parent.parent
+WEB = ROOT / "frontend"
 CACHE = MCP / "cache"
+RUNTIME = ROOT / "runtime"
 SHARD_NAME = re.compile(r"(?:biz_)?message_(?:0|[1-9][0-9]*)\.db")
 MESSAGE_TABLE = re.compile(r"Msg_[0-9a-f]{32}")
 PRIVATE_HEADERS = {
@@ -1175,9 +1177,11 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
     if metrics:
         try:
             from monitor import Sampler
+            log_dir = RUNTIME / "logs"
+            log_dir.mkdir(parents=True, exist_ok=True)
             sampler = Sampler(pid=os.getpid(), port=port,
-                              csv_path=Path(__file__).resolve().parent / "metrics.csv").start()
-            print(f"[monitor] 自监控已启动 pid={os.getpid()} → chatview/metrics.csv")
+                              csv_path=log_dir / "metrics.csv").start()
+            print(f"[monitor] 自监控已启动 pid={os.getpid()} → runtime/logs/metrics.csv")
         except Exception as exc:  # noqa: BLE001
             print(f"[monitor] 自监控启动失败（不影响服务）：{exc}")
 

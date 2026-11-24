@@ -30,8 +30,9 @@ SALT = 16
 IV_LEN = 16
 HDR = b"SQLite format 3\x00"
 WAL_MAGICS = (0x377F0682, 0x377F0683)
-MCP = Path(__file__).resolve().parent.parent
-EVENTS = Path(__file__).resolve().parent / "events.jsonl"   # 同步决策流水，一行一条
+ROOT = Path(__file__).resolve().parent.parent          # chatview/
+MCP = ROOT.parent                                      # .wechat_mcp/（微信数据目录的上级）
+EVENTS = ROOT / "runtime" / "logs" / "events.jsonl"    # 同步决策流水，一行一条
 
 # 页面真正要用的库：会话、联系人、消息三个分片、公众号、语音、媒体索引、头像
 NEEDED = [

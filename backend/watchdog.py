@@ -23,17 +23,31 @@ from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-PY = HERE.parent / "studio" / ".venv" / "Scripts" / "python.exe"
+ROOT = HERE.parent                                     # chatview/
 PORT = int(os.environ.get("CHATVIEW_PORT", "8899"))
-LOG = HERE / "watchdog.log"
-CSV = HERE / "watchdog.csv"
-SERVER_LOG = HERE / "server.log"
-METRICS = HERE / "metrics.csv"
+LOGS = ROOT / "runtime" / "logs"
+
+# Python 解释器：优先用项目自己的 .venv，其次退回 studio 的，最后系统 python
+def find_python() -> Path:
+    for cand in (ROOT / ".venv" / "Scripts" / "python.exe",
+                 ROOT.parent / "studio" / ".venv" / "Scripts" / "python.exe"):
+        if cand.exists():
+            return cand
+    import shutil
+    got = shutil.which("python")
+    return Path(got) if got else Path("python")
+
+PY = find_python()
+LOG = LOGS / "watchdog.log"
+CSV = LOGS / "watchdog.csv"
+SERVER_LOG = LOGS / "server.log"
+METRICS = LOGS / "metrics.csv"
 DETACHED = 0x00000008          # DETACHED_PROCESS，子进程不挂在本进程的控制台上
 
 
 def log(msg: str) -> None:
     try:
+        LOGS.mkdir(parents=True, exist_ok=True)
         with open(LOG, "a", encoding="utf-8") as f:
             f.write(f"[{datetime.now():%m-%d %H:%M:%S}] {msg}\n")
     except OSError:
@@ -128,8 +142,9 @@ def start_server() -> float:
     端口在解密完成前不会 LISTEN。
     """
     try:
+        LOGS.mkdir(parents=True, exist_ok=True)
         with open(SERVER_LOG, "a", encoding="utf-8") as out:
-            p = subprocess.Popen([str(PY), "-B", "-u", "server.py", "--port", str(PORT)],
+            p = subprocess.Popen([str(PY), "-B", "-u", str(HERE / "server.py"), "--port", str(PORT)],
                                  cwd=str(HERE), stdout=out, stderr=subprocess.STDOUT,
                                  creationflags=DETACHED)
         log(f"已拉起服务 pid={p.pid}")

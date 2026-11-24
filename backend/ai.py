@@ -19,7 +19,7 @@ import urllib.request
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-CONFIG_PATH = HERE / "ai_config.json"
+CONFIG_PATH = HERE.parent / "config" / "ai_config.json"
 
 # 预设只是"选了服务商就自动填好 base/model"，用户仍可手改。
 # 全部走 /chat/completions，协议一致。
