@@ -32,6 +32,7 @@ from datetime import datetime
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
+LOGS = HERE.parent / "runtime" / "logs"     # 所有运行产物统一放这里
 FIELDS = [
     "ts", "time", "pid", "cpu_pct_core", "cpu_pct_machine", "rss_mb", "private_mb",
     "read_mbs", "write_kbs", "read_ops", "handles", "machine_cpu_pct",
@@ -134,9 +135,9 @@ def process_times(pid: int) -> dict | None:
 class Sampler:
     pid: int
     port: int = 8899
-    csv_path: Path = field(default_factory=lambda: HERE / "metrics.csv")
+    csv_path: Path = field(default_factory=lambda: LOGS / "metrics.csv")
     interval: float = 5.0
-    alert_path: Path = field(default_factory=lambda: HERE / "alerts.log")
+    alert_path: Path = field(default_factory=lambda: LOGS / "alerts.log")
     log: object = print
     last: dict = field(default_factory=dict)
     history: deque = field(default_factory=lambda: deque(maxlen=60))
