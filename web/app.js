@@ -36,6 +36,7 @@
     collapsed: LS.get("chatview.resultcollapsed", "0") === "1",
     currentResult: {},
     genTimer: null,
+    pollTimer: null,
     sessionStatus: "loading"
   };
 
@@ -1133,6 +1134,8 @@
       if (r) { applyRange(r); closeCal(); }
     });
 
+    $("exportBtn").addEventListener("click", exportMarkdown);
+
     document.querySelector("#pickPane .qa-row").addEventListener("click", function (e) {
       var b = e.target.closest("[data-qa]");
       if (!b) return;
@@ -1286,7 +1289,8 @@
 
     /* 键盘 */
     document.addEventListener("keydown", function (e) {
-      if (e.key === "Escape" && !$("lightbox").hidden) { $("lightbox").hidden = true; return; }
+      var lb = $("lightbox");
+      if (e.key === "Escape" && lb && !lb.hidden) { lb.hidden = true; return; }
       if (document.activeElement === $("search")) return;
       if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
       if (st.view !== "chat") return;
@@ -1308,8 +1312,11 @@
   }
 
   function showLightbox(src) {
-    $("lbStage").innerHTML = '<img src="' + src + '" alt="">';
-    $("lightbox").hidden = false;
+    var box = $("lightbox"), stage = $("lbStage");
+    // DOM 被删过一版，这里防一手：宁可开新窗口看大图，也不要点了没反应
+    if (!box || !stage) { window.open(src, "_blank"); return; }
+    stage.innerHTML = '<img src="' + src + '" alt="">';
+    box.hidden = false;
   }
 
   /* ================= 模型配置 ================= */
@@ -1368,6 +1375,148 @@
     }
   }
 
+  /* ================= 导出 Markdown =================
+     格式取向：能被 Obsidian / Typora / GitHub 直接渲染，也能丢给别的模型读。
+     图片/语音/文件只写路径引用不嵌 base64——否则一个群几十张图就是几十 MB 的 md。
+  */
+  var KIND_LABEL = {
+    image: "图片", voice: "语音", video: "视频", file: "文件",
+    emoticon: "表情", link: "链接", miniprogram: "小程序",
+    chathistory: "聊天记录", location: "位置", card: "名片",
+    channels: "视频号", pay: "转账", note: "笔记", solitaire: "接龙",
+    call: "通话", quote: "引用", system: "系统"
+  };
+
+  function mdEscape(s) {
+    // 只转义真正会破坏 Markdown 结构的字符；连字符、句点、中文标点不动，
+    // 否则"京东-五兴"会变成"京东\-五兴"，读起来很脏
+    return String(s == null ? "" : s)
+      .replace(/\\/g, "\\\\")
+      .replace(/([`*_\[\]|])/g, "\\$1")
+      .replace(/^(\s*)([#>+-])(\s)/gm, "$1\\$2$3");
+  }
+
+  function mdBody(m) {
+    var md = m.media || {};
+    var t = (m.text || "").trim();
+    switch (m.kind) {
+      case "image":
+        return md.md5
+          ? "![图片](media/" + md.md5 + ".dat)\n\n> 原图接口：`/api/media/image?md5=" + md.md5 + "`"
+          : "![图片](" + (md.filename || "图片不在本地") + ")";
+      case "voice":
+        return "[语音" + (md.duration ? " · " + md.duration + '"' : "") + (md.md5 ? " · " + md.md5 : "") + "]";
+      case "video":
+        return "[视频" + (md.duration ? " · " + md.duration + '"' : "") + "]" +
+          (md.md5 ? "\n\n> 播放接口：`/api/media/video?md5=" + md.md5 + "`" : "");
+      case "file":
+        return "[文件] " + (md.filename || t || "") + (md.size ? "（" + Math.round(md.size / 1024) + " KB）" : "");
+      case "emoticon":
+        return "[表情]";
+      case "link":
+        return (md.title ? "[" + md.title + "](" + (md.url || "#") + ")" : (t || "[链接]")) +
+          (md.desc ? "\n\n> " + md.desc : "");
+      case "miniprogram":
+        return "[小程序] " + (md.title || t || "");
+      case "chathistory":
+        return "[聊天记录] " + (md.title || "") + (md.count ? "（" + md.count + " 条）" : "");
+      case "quote":
+        var q = md.quote || {};
+        return "> " + (q.author ? "**" + q.author + "**：" : "") + (q.text || "") + "\n\n" + mdEscape(t);
+      case "system":
+        return "*" + (t || "[系统消息]") + "*";
+      default:
+        if (t) return mdEscape(t);
+        return "[" + (KIND_LABEL[m.kind] || m.kind) + "]";
+    }
+  }
+
+  function fmtFull(ms) {
+    var d = new Date(ms);
+    return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()) +
+      " " + pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+
+  function buildMarkdown(items, session) {
+    var s = session || sessionById(st.current) || { name: "聊天记录", type: "c2c" };
+    var sorted = items.slice().sort(function (a, b) { return (a.seq || 0) - (b.seq || 0); });
+    var t0 = sorted.length ? sorted[0].seq : Date.now();
+    var t1 = sorted.length ? sorted[sorted.length - 1].seq : Date.now();
+    var now = new Date();
+
+    var L = [];
+    L.push("# " + mdEscape(s.name));
+    L.push("");
+    L.push("| 项目 | 内容 |");
+    L.push("| --- | --- |");
+    L.push("| 会话 | " + mdEscape(s.name) + (s.type === "room" ? "（群聊）" : "") + " |");
+    L.push("| 消息范围 | " + fmtFull(t0) + " ~ " + fmtFull(t1) + " |");
+    L.push("| 消息条数 | " + sorted.length + " 条（已选） |");
+    L.push("| 导出时间 | " + now.getFullYear() + "-" + pad(now.getMonth() + 1) + "-" +
+      pad(now.getDate()) + " " + pad(now.getHours()) + ":" + pad(now.getMinutes()) + " |");
+    L.push("");
+    L.push("---");
+    L.push("");
+
+    // 同一个人连续发言合并成一块，避免几十个孤立小段
+    var prevName = null, prevDay = null, buf = [];
+    function flush() {
+      if (!buf.length) return;
+      L.push(buf.join("\n\n"));
+      L.push("");
+      buf = [];
+    }
+    sorted.forEach(function (m) {
+      var day = new Date(m.seq || 0).toDateString();
+      var who = m.isSelf ? (st.self.name || "我") : ((m.sender || {}).name || "未知");
+      if (day !== prevDay) {
+        flush();
+        L.push("## " + fmtFull(m.seq).slice(0, 10));
+        L.push("");
+        prevDay = day;
+        prevName = null;           // 换天不合并
+      }
+      if (who !== prevName) {
+        flush();
+        L.push("**" + mdEscape(who) + "** · " + fmtFull(m.seq).slice(11));
+        L.push("");
+        prevName = who;
+      }
+      buf.push(mdBody(m));
+    });
+    flush();
+
+    L.push("---");
+    L.push("");
+    L.push("*由 chatview 导出，只读，未向微信发送任何数据。*");
+    return L.join("\n");
+  }
+
+  function exportMarkdown() {
+    var sel = selSet();
+    if (!sel.size) { toast("先选择要导出的消息"); return; }
+    var items = realMsgs().filter(function (m) { return sel.has(m.id); });
+    if (!items.length) { toast("选中的消息不在当前已加载范围"); return; }
+
+    var s = sessionById(st.current) || { name: "聊天记录" };
+    var md = buildMarkdown(items, s);
+    var d = new Date();
+    var stamp = d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + "_" + pad(d.getHours()) + pad(d.getMinutes());
+    var safe = String(s.name).replace(/[\\/:*?"<>|]/g, "_").slice(0, 40);
+    var name = safe + "_" + stamp + ".md";
+
+    var blob = new Blob([md], { type: "text/markdown;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    toast("已导出 " + items.length + " 条 → " + name);
+  }
+
   /* ================= 定时任务（本群配置 → 任务列表） ================= */
   function pushTasks() {
     // 任务存到服务端，由后端调度：页面关掉也会执行
@@ -1408,6 +1557,85 @@
     };
     if (idx >= 0) st.tasks[idx] = task; else st.tasks.push(task);
     pushTasks();
+  }
+
+  /* ================= 轮询：新消息自动出现 =================
+     改版时把旧的 pollStatus/liveRefresh 删掉了，导致任何新消息都不会自己出现。
+     这里的原则是"只更新数据，不打断浏览"：
+       - 用户正在滚动看历史时，不往列表里插新消息（会把视线顶走）
+       - 选中的消息、当前打开的会话、已加载的分页，全部保留
+     有变化时只重绘会话列表；聊天区在"用户已滚到底部"时才追加新消息。
+  */
+  var POLL_MS = 3000;
+
+  function nearBottom() {
+    var b = $("chatBody");
+    if (!b) return true;
+    return b.scrollHeight - b.scrollTop - b.clientHeight < 80;
+  }
+
+  async function pollOnce() {
+    if (!snapshot || document.hidden) return;
+    if (st.loading || st.genTimer) return;      // 正在加载或生成时让路
+
+    var res;
+    try {
+      res = await fetchSessions();
+    } catch (e) { return; }                     // 网络抖动静默跳过，下一轮再试
+
+    var fresh = res.sessions || [];
+    // 会话列表有任何变化（时间/未读/顺序）就重绘列表
+    var changed = fresh.length !== st.sessions.length;
+    if (!changed) {
+      for (var i = 0; i < fresh.length; i++) {
+        var a = fresh[i], b = sessionById(a.id);
+        if (!b || a.lastTime !== b.lastTime || a.unread !== b.unread ||
+            a.lastText !== b.lastText || a.name !== b.name) { changed = true; break; }
+      }
+    }
+    if (changed) {
+      st.sessions = fresh;
+      st.hidden = res.hidden || st.hidden;
+      renderSessions();
+      $("meSub").textContent = st.sessions.length + " 个聊天 · 本地快照";
+    }
+
+    // 当前会话：只比对最后一条消息的 seq
+    if (!st.current) return;
+    var cur = st.msgs[st.current];
+    if (!cur || !cur.length) return;
+    var lastSeq = cur[cur.length - 1].seq || 0;
+    var head;
+    try {
+      head = await fetchPage(st.current, null);
+    } catch (e) { return; }
+    var items = (head && head.items) || [];
+    if (!items.length) return;
+    var newest = items[items.length - 1].seq || 0;
+    if (newest <= lastSeq) return;              // 没有更新的
+
+    // 有新消息：只有在"已经在底部"或"没选中任何消息"时才自动追加
+    var stick = nearBottom() && selSet().size === 0;
+    var added = items.filter(function (m) {
+      return !cur.some(function (o) { return o.id === m.id; });
+    });
+    if (!added.length) return;
+    st.msgs[st.current] = cur.concat(added);
+    if (stick) {
+      renderChat();
+      $("chatBody").scrollTop = $("chatBody").scrollHeight;
+    } else {
+      // 用户在看历史：只提示，不动布局
+      toast("有 " + added.length + " 条新消息");
+    }
+    renderSessions();
+  }
+
+  function startPolling() {
+    if (st.pollTimer) clearInterval(st.pollTimer);
+    st.pollTimer = setInterval(function () {
+      pollOnce().catch(function () { /* 轮询永不影响页面 */ });
+    }, POLL_MS);
   }
 
   /* ================= 启动 ================= */
@@ -1452,10 +1680,12 @@
     bind();
     loadPersisted().then(function () {
       loadAiConfig();
-      loadSessions();
+      return loadSessions();
     }).catch(function () {
       loadAiConfig();
-      loadSessions();
+      return loadSessions();
+    }).then(function () {
+      startPolling();
     });
   }
 

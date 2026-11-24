@@ -14,8 +14,11 @@ import json
 import mimetypes
 import os
 import re
+import shutil
 import sqlite3
 import struct
+import subprocess
+import tempfile
 import threading
 import time
 import xml.etree.ElementTree as ET
@@ -36,7 +39,6 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 import ai
 import store
 from sync import MCP, Syncer, default_source
-
 WEB = Path(__file__).resolve().parent / "web"
 CACHE = MCP / "cache"
 SHARD_NAME = re.compile(r"(?:biz_)?message_(?:0|[1-9][0-9]*)\.db")
@@ -51,6 +53,29 @@ XML_REF = re.compile(r"&#(x[0-9a-fA-F]+|[0-9]+);")
 XML_DECL = re.compile(r"<\?xml\s[^?]*\?>")
 HEX32 = re.compile(r"[0-9a-f]{32}")
 MESSAGE_COLUMNS = {"local_id", "sort_seq", "create_time", "local_type", "real_sender_id", "message_content"}
+
+# 聊天列表保留哪些 contact.local_type：1=通讯录好友 2=未加入通讯录的群 5=企微好友
+KEEP_KINDS = {1, 2, 5}
+
+# 微信把这些标记成"联系人"，但其实是系统号/客服入口，不该出现在聊天列表
+HIDDEN_USERS = {
+    "weixin",                  # 微信团队
+    "notifymessage",           # 服务通知
+    "qqmail",                  # QQ邮箱提醒
+    "newsapp",                 # 腾讯新闻
+    "weixinguanhaozhushou",    # 微信公众平台
+    "mphelper",                # 公众平台安全助手
+    "cmb4008205555",           # 招商银行信用卡（通讯录里被标成 lt=1，但不是人）
+    "@placeholder_foldgroup",  # 折叠群占位符（摘要会抄真实群，导致同一群显示两次）
+    "brandservicesessionholder",
+    "brandsessionholder",
+    "brandservicebox@hardcode",
+    "brandprivatemsg@hardcode",
+    "@opencustomerservicemsg",
+    "@blacklist", "@brandsessionholder", "@foldgroup",
+}
+# 注：filehelper（文件传输助手）按用户要求保留，故意不在名单里
+
 BASE_LABELS = {3: "图片", 34: "语音", 42: "名片", 43: "视频", 47: "表情", 48: "位置", 50: "通话"}
 APP_LABELS = {
     4: "链接", 5: "链接", 6: "文件", 8: "表情", 19: "聊天记录", 24: "笔记",
@@ -60,9 +85,104 @@ APP_LABELS = {
 
 V2_MAGIC = bytes.fromhex("070856320807")
 V1_MAGIC = b"\x07\x08V1\x08\x07"
-IMAGE_MAGICS = (("jpg", b"\xff\xd8\xff\xe0"), ("png", b"\x89PNG"), ("wxgf", b"wxgf"))
-IMAGE_MIME = {"jpg": "image/jpeg", "png": "image/png", "wxgf": "image/heic", "gif": "image/gif",
+IMAGE_MAGICS = (
+    ("jpg", b"\xff\xd8\xff\xe0"),   # JFIF
+    ("jpg", b"\xff\xd8\xff\xe1"),   # Exif —— 手机拍的图几乎都是这个
+    ("jpg", b"\xff\xd8\xff\xdb"),
+    ("jpg", b"\xff\xd8\xff\xee"),   # Adobe
+    ("png", b"\x89PNG"),
+    ("gif", b"GIF87a"),
+    ("gif", b"GIF89a"),
+    ("wxgf", b"wxgf"),
+)
+IMAGE_MIME = {"jpg": "image/jpeg", "png": "image/png", "wxgf": "image/jpeg", "gif": "image/gif",
               "bmp": "image/bmp", "bmff": "image/avif"}
+
+# ---------------------------------------------------------------- wxgf 转码
+# 微信用 wxgf 容器装 HEVC 静态图（ffprobe 显示 hevc Main Still Picture）。
+# 浏览器不支持，必须转 JPEG。ffmpeg 可以直接读这个容器。
+WXGF_CACHE = CACHE / "_wxgf"
+_FFMPEG = None
+_FFMPEG_TRIED = False
+_FFMPEG_LOCK = threading.Lock()
+
+
+def find_ffmpeg() -> str | None:
+    """找 ffmpeg.exe。PATH 里没有就扫常见的 winget / scoop 安装位置。"""
+    global _FFMPEG, _FFMPEG_TRIED
+    with _FFMPEG_LOCK:
+        if _FFMPEG_TRIED:
+            return _FFMPEG
+        _FFMPEG_TRIED = True
+        found = shutil.which("ffmpeg")
+        if found:
+            _FFMPEG = found
+            return found
+        import glob
+        patterns = [
+            os.path.expandvars(r"%LOCALAPPDATA%\Microsoft\WinGet\Packages\*\ffmpeg*\bin\ffmpeg.exe"),
+            os.path.expandvars(r"%USERPROFILE%\scoop\shims\ffmpeg.exe"),
+            r"C:\ffmpeg\bin\ffmpeg.exe",
+        ]
+        for pat in patterns:
+            hits = glob.glob(pat)
+            if hits:
+                _FFMPEG = hits[0]
+                print(f"[img] wxgf 转码使用 ffmpeg: {_FFMPEG}")
+                return _FFMPEG
+        print("[img] 未找到 ffmpeg，wxgf 图片将无法显示（装 ffmpeg 即可自动启用）")
+        return None
+
+
+def wxgf_to_jpeg(blob: bytes, cache_key: str = "") -> bytes | None:
+    """wxgf → JPEG。结果落盘缓存，同一张图只转一次。
+
+    ffmpeg 对 HEVC 静态图只出 1 帧，所以固定 -frames:v 1。
+    转码失败返回 None，调用方跳过这张（不抛异常，不影响其他图）。
+    """
+    if cache_key:
+        cached = WXGF_CACHE / (cache_key + ".jpg")
+        if cached.exists() and cached.stat().st_size > 0:
+            try:
+                return cached.read_bytes()
+            except OSError:
+                pass
+    exe = find_ffmpeg()
+    if not exe:
+        return None
+    tmp_in = tmp_out = None
+    try:
+        with tempfile.NamedTemporaryFile(suffix=".wxgf", delete=False) as fi:
+            fi.write(blob)
+            tmp_in = fi.name
+        tmp_out = tmp_in + ".jpg"
+        proc = subprocess.run(
+            [exe, "-hide_banner", "-loglevel", "error", "-y",
+             "-i", tmp_in, "-frames:v", "1", "-q:v", "3", tmp_out],
+            capture_output=True, timeout=20,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if proc.returncode != 0:
+            return None
+        with open(tmp_out, "rb") as f:
+            data = f.read()
+        if not data.startswith(b"\xff\xd8\xff"):
+            return None
+        if cache_key:
+            try:
+                WXGF_CACHE.mkdir(parents=True, exist_ok=True)
+                (WXGF_CACHE / (cache_key + ".jpg")).write_bytes(data)
+            except OSError:
+                pass
+        return data
+    except (OSError, subprocess.SubprocessError):
+        return None
+    finally:
+        for p in (tmp_in, tmp_out):
+            if p:
+                try:
+                    os.unlink(p)
+                except OSError:
+                    pass
 
 
 class SnapshotError(RuntimeError):
@@ -340,9 +460,19 @@ class ImageDecoder:
 
     @staticmethod
     def _guess(blob: bytes) -> str:
+        """按完整魔数判断格式。
+
+        原来写的是 `blob.startswith(magic[:4])`——把魔数砍成 4 字节再比。
+        于是 jpg 的 `\\xff\\xd8\\xff\\xe0` 变成 `\\xff\\xd8\\xff\\xe0`（够用），
+        但 Exif JPEG 是 `\\xff\\xd8\\xff\\xe1`，第 4 字节不同，就判成 bin 了。
+        实测「蜗牛和朋友们」里 429KB 的大图全部因此解码失败。
+        """
         for name, magic in IMAGE_MAGICS:
-            if blob.startswith(magic[:4]):
+            if blob.startswith(magic):
                 return name
+        # 只要前 3 字节是 SOI 就是 JPEG，不管后面是哪个 APPn 段
+        if blob[:3] == b"\xff\xd8\xff":
+            return "jpg"
         if blob[:2] == b"BM":
             return "bmp"
         if blob[4:8] == b"ftyp":
@@ -520,6 +650,7 @@ class Viewer:
         self.names: dict[str, str] = {}
         self.member_names: dict[tuple[str, str], str] = {}
         self.member_count: dict[str, int] = {}
+        self.kinds: dict[str, int] = {}          # username -> contact.local_type
         self.images: dict[str, list[tuple[str, str, str]]] = {}
         self.videos: dict[str, str] = {}
         self._sig: dict[str, tuple] = {}
@@ -634,13 +765,15 @@ class Viewer:
         rooms: dict[int, tuple[str, bytes]] = {}
         member: dict[str, int] = defaultdict(int)
         aliases: dict[tuple[str, str], str] = {}
+        kinds: dict[str, int] = {}
         with closing(sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)) as db:
             with self.lock:
-                for cid, username, remark, nick in db.execute(
-                        "SELECT id,username,remark,nick_name FROM contact"):
+                for cid, username, remark, nick, ltype in db.execute(
+                        "SELECT id,username,remark,nick_name,local_type FROM contact"):
                     if not username:
                         continue
                     ids[cid] = username
+                    kinds[username] = ltype
                     label = (remark or nick or "").strip()
                     if label:
                         names[username] = label
@@ -658,6 +791,7 @@ class Viewer:
         self.names = names
         self.member_count = dict(member)
         self.member_names = {k: v for k, v in aliases.items() if v}
+        self.kinds = kinds
 
     def _load_sessions(self) -> None:
         path = self.cache / "session" / "session.db"
@@ -704,9 +838,30 @@ class Viewer:
             "_sort": (sort_ts or 0) if sort_ts else (last_ms // 1000 if last_ms else 0),
         }
 
-    def session_list(self) -> list[dict]:
+    def session_list(self, include_all: bool = False) -> list[dict]:
         items = sorted(self.sessions.values(), key=lambda q: (-q["_sort"], q["id"]))
+        if not include_all:
+            items = [s for s in items if self._keep_session(s["id"])]
         return [{k: v for k, v in item.items() if not k.startswith("_")} for item in items]
+
+    def _keep_session(self, username: str) -> bool:
+        """聊天列表只留"群 + 通讯录里的真人"。
+
+        `contact.local_type` 是微信自己的关系分类（已用 chatroom_member 交叉验证）：
+          0 未知/历史残留   1 通讯录好友   2 未加入通讯录的群   3 群中的陌生人
+          4 旧公众号        5 企微好友     6 群里遇到的陌生企微  7 客服号
+
+        只保留 1/2/5：
+          - 1 里混着手动关注的公众号（gh_ 开头，159 个），要单独剔掉
+          - 3 有 21049 条、62% 是群成员，是"群里见过但没加好友"的人，不进列表
+        注意不能靠"在不在通讯录"判断群——微信的"群聊"计数只算手动保存的群，
+        照那个筛会把 226 个正常群删掉 225 个。
+        """
+        if username in HIDDEN_USERS:
+            return False
+        if username.startswith("gh_"):
+            return False
+        return self.kinds.get(username) in KEEP_KINDS
 
     # ---------- 媒体索引 ----------
     def _load_media_index(self) -> None:
@@ -848,6 +1003,13 @@ class Viewer:
             kind, blob = self.decode.decode(data)
             if kind == "bin":
                 continue
+            if kind == "wxgf":
+                # wxgf 是微信自己的容器，里面装的是 HEVC 静态图（Main Still Picture）。
+                # 浏览器完全不认，必须转成 JPEG。ffmpeg 能直接读。
+                converted = wxgf_to_jpeg(blob, cache_key=f"{md5}_{'t' if thumb else 'f'}")
+                if converted is None:
+                    continue
+                return "image/jpeg", converted
             mime = IMAGE_MIME.get(kind, "application/octet-stream")
             return mime, blob
         return None
@@ -1054,10 +1216,14 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         return JSONResponse(sampler.health(), headers=PRIVATE_HEADERS)
 
     @app.get("/api/sessions")
-    def sessions():
+    def sessions(all: bool = False):
+        """默认只返回"群 + 通讯录里的人"；?all=1 看全量（含公众号、群中陌生人）。"""
+        items = viewer.session_list(include_all=all)
         return JSONResponse({"self": {"username": viewer.account, "name": viewer.self_name,
                                       "avatar": viewer.account in viewer.avatar_users},
-                             "sessions": viewer.session_list(),
+                             "sessions": items,
+                             "total": len(items),
+                             "all": bool(all),
                              "syncedAt": viewer.synced_at}, headers=PRIVATE_HEADERS)
 
     @app.get("/api/messages")

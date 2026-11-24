@@ -6,6 +6,7 @@ keys.json
 # 数据与状态：运行时产物，含聊天内容与隐私
 data/
 cache/
+cache/_wxgf/
 _synctest/
 
 # 日志与指标
