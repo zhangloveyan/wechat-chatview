@@ -38,11 +38,13 @@ from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import ai
 import store
+from logging_setup import Logger, RequestLogger
 from sync import MCP, Syncer, default_source
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "frontend"
 CACHE = MCP / "cache"
 RUNTIME = ROOT / "runtime"
+log = Logger(RUNTIME / "logs" / "server.log")
 SHARD_NAME = re.compile(r"(?:biz_)?message_(?:0|[1-9][0-9]*)\.db")
 MESSAGE_TABLE = re.compile(r"Msg_[0-9a-f]{32}")
 PRIVATE_HEADERS = {
@@ -130,9 +132,9 @@ def find_ffmpeg() -> str | None:
             hits = glob.glob(pat)
             if hits:
                 _FFMPEG = hits[0]
-                print(f"[img] wxgf 转码使用 ffmpeg: {_FFMPEG}")
+                log(f"[img] wxgf 转码使用 ffmpeg: {_FFMPEG}")
                 return _FFMPEG
-        print("[img] 未找到 ffmpeg，wxgf 图片将无法显示（装 ffmpeg 即可自动启用）")
+        log.warn("[img] 未找到 ffmpeg，wxgf 图片将无法显示（装 ffmpeg 即可自动启用）")
         return None
 
 
@@ -1124,13 +1126,13 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
                 status["syncError"] = None
             except Exception as exc:  # noqa: BLE001
                 status["syncError"] = f"{type(exc).__name__}: {exc}"
-                print(f"[viewer] 同步异常：{status['syncError']}")
+                log.error(f"[sync] 异常：{status['syncError']}")
             try:
                 viewer.reload()
                 status["ticks"] += 1
                 status["tickAt"] = time.time()
             except Exception as exc:  # noqa: BLE001
-                print(f"[viewer] 刷新异常：{exc}")
+                log.error(f"[viewer] 刷新异常：{exc}")
             time.sleep(2)
 
     syncer.ensure()
@@ -1168,9 +1170,9 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
     if background:
         try:
             scheduler = store.Scheduler(run_task, logger=print).start()
-            print(f"[sched] 定时任务调度已启动（任务数 {len(store.list_tasks())}）")
+            log(f"[sched] 调度已启动（任务数 {len(store.list_tasks())}）")
         except Exception as exc:  # noqa: BLE001
-            print(f"[sched] 调度启动失败（不影响其他功能）：{exc}")
+            log.warn(f"[sched] 调度启动失败（不影响其他功能）：{exc}")
 
     # 自监控：只采自己这个进程（ctypes，不碰 WMI），每 5s 落一行 metrics.csv
     sampler = None
@@ -1181,12 +1183,13 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
             log_dir.mkdir(parents=True, exist_ok=True)
             sampler = Sampler(pid=os.getpid(), port=port,
                               csv_path=log_dir / "metrics.csv").start()
-            print(f"[monitor] 自监控已启动 pid={os.getpid()} → runtime/logs/metrics.csv")
+            log(f"[monitor] 自监控已启动 pid={os.getpid()} → runtime/logs/metrics.csv")
         except Exception as exc:  # noqa: BLE001
-            print(f"[monitor] 自监控启动失败（不影响服务）：{exc}")
+            log.warn(f"[monitor] 自监控启动失败（不影响服务）：{exc}")
 
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+    app.add_middleware(RequestLogger, log=log, slow_ms=800)
 
     @app.get("/")
     @app.get("/index.html")
@@ -1258,7 +1261,7 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
             saved = ai.save_config(payload or {})
         except OSError as exc:
             raise HTTPException(500, f"配置写入失败：{exc}") from None
-        print("[ai] 配置已更新（密钥不回显）")
+        log("[ai] 配置已更新（密钥不回显）")
         return JSONResponse(saved, headers=PRIVATE_HEADERS)
 
     @app.post("/api/ai/test")
@@ -1284,10 +1287,10 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         try:
             got = ai.call_model(prompt)
         except ai.AIError as exc:
-            print(f"[ai] 总结失败 {exc.code}: {exc.message}")
+            log.warn(f"[ai] 总结失败 {exc.code}: {exc.message}")
             return JSONResponse({"error": exc.code, "message": exc.message},
                                 status_code=exc.status, headers=PRIVATE_HEADERS)
-        print(f"[ai] 总结完成 {got['model']} {got['ms']}ms "
+        log(f"[ai] 总结完成 {got['model']} {got['ms']}ms "
               f"in={got['usage'].get('prompt_tokens', '?')} out={got['usage'].get('completion_tokens', '?')}")
         return JSONResponse({"text": got["text"], "model": got["model"],
                              "usage": got["usage"], "ms": got["ms"]},

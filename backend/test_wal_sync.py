@@ -6,6 +6,7 @@
 """
 
 import json
+import os
 import shutil
 import struct
 from pathlib import Path
@@ -248,8 +249,37 @@ def main() -> None:
     print("WAL 清零后 applied 回落到:", st3.applied, "salt:", st3.salt)
     assert st3.applied == 32 and st3.salt is None, "WAL 清零后游标没回落"
 
+    # ---- 回归：重解后不该连续重解（曾经 8 分钟 35 次）----
+    # 场景复现：整库重解把 applied 设回 32 → 下一轮换代时
+    # _recover_tail 因 applied<=32 返回 complete=False → 又判"无法证明完整"
+    # → 再次重解 → applied 又是 32 …… 死循环。
+    # 判据：重解后，即使主库继续变化（WAL 空），也只允许跳过，不许立刻再重解。
+    print("\n-- 死循环回归 --")
+    st4 = syncer.state[REL]
+    (TMP / (REL + "-wal")).write_bytes(b"")     # WAL 空 = checkpoint 已清
+    base_rebuilds = st4.rebuilds
+
+    # 人为改主库 mtime+size，模拟 checkpoint 后直接落盘
+    with open(TMP / REL, "r+b") as f:
+        f.seek(4 * PAGE)
+        f.write(b"\x11" * 8)
+    os.utime(TMP / REL, None)
+
+    st4.just_rebuilt = True                      # 等价于"上一轮刚重解过"
+    for i in range(3):
+        with open(TMP / REL, "r+b") as f:        # 每轮都再动一下主库
+            f.seek(4 * PAGE + 16 + i)
+            f.write(b"\x22")
+        os.utime(TMP / REL, None)
+        syncer.tick()
+        print(f"  第 {i + 1} 次 tick 后 rebuilds 增量 = {st4.rebuilds - base_rebuilds}")
+
+    grew = st4.rebuilds - base_rebuilds
+    print("  连续 tick 后累计重解:", grew, "次（豁免只用一次，因此应为 1）")
+    assert grew <= 1, f"仍然在死循环：3 次 tick 触发 {grew} 次重解"
+
     shutil.rmtree(TMP, ignore_errors=True)
-    print("已清理临时目录", TMP)
+    print("\n已清理临时目录", TMP)
 
 
 if __name__ == "__main__":

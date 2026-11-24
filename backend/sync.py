@@ -73,6 +73,7 @@ class DbState:
     pages: set[int] = field(default_factory=set)  # 当前世代已落盘的页号
     synced_at: float = 0.0
     rebuilds: int = 0
+    just_rebuilt: bool = False    # 上一轮刚整库重解过（主库与缓存此时是对齐的）
     note: str = ""
     error: str = ""
 
@@ -304,12 +305,21 @@ class Syncer:
                     recovered, complete = self._recover_tail(st, wal, old_applied, wal_size)
                     if st.pages:
                         self._refresh_pages(st, st.pages)
-                    explained = main_changed or complete
+                    # applied==32 有两种含义，必须分开：
+                    #   a) 上一轮刚整库重解 → 缓存本来就等于主库，主库这次变化是
+                    #      重解后到现在的正常写入，没有"旧尾巴"可漏，算已解释；
+                    #   b) 从来没用过 WAL（新库首同步）→ 同理，主库就是唯一真相。
+                    # 原来两种情况都返回 complete=False 逼出重解，而重解又把 applied
+                    # 设回 32，于是每轮都重解一次（实测 745 次）。
+                    aligned = old_applied <= 32
+                    explained = main_changed or complete or aligned
                     st.note = f"checkpoint 换世代，补读 {recovered} 帧 + 重读 {held} 页"
                     self._event(st, "generation", delta=delta, pages=held, refreshed=True,
-                                recovered=recovered, complete=complete)
-                    if not complete:
-                        # 旧尾巴被新世代覆盖，或游标从未越过 32：无从证明没漏，只能重解
+                                recovered=recovered, complete=complete,
+                                aligned=aligned, rebuiltBefore=st.just_rebuilt,
+                                srcSize=src_stat.st_size)
+                    if not complete and not aligned:
+                        # 真异常：消费过帧，但旧尾巴已被新世代覆盖，无法证明没漏
                         st.note = "checkpoint 换世代，旧尾巴无法确认"
                         explained = False
                 else:
@@ -321,9 +331,28 @@ class Syncer:
             if salt is not None and wal_size > st.applied:
                 self._apply_wal(st, wal, wal_size)
             if main_changed and not st.pages and not explained:
-                # 主库变了，但没有能解释它的 WAL 帧，也没有可重读的页号
-                self._rebuild(st, "主库变化且无 WAL 帧")
-                return
+                # 主库变了，但没有能解释它的 WAL 帧，也没有可重读的页号。
+                # 例外：上一轮刚整库重解过，且这次主库变化发生在重解之后 ——
+                # 那说明 WAL 已经被 checkpoint 清空、写入直接落进主库，
+                # 缓存与主库此前是对齐的，此时没有遗漏可言，不必重解第二次。
+                # 这个豁免只用一次：用完立刻清标记，下一轮再变就老实重解，
+                # 避免"一次重解换来永久跳过"导致缓存越走越旧。
+                if st.just_rebuilt:
+                    st.just_rebuilt = False
+                    self._event(st, "annotate", kind="skip_rebuild",
+                                why="刚重解过，主库变化视为正常落盘",
+                                srcSize=src_stat.st_size)
+                    st.note = "重解后主库继续落盘（已跳过重解）"
+                else:
+                    self._rebuild(st, "主库变化且无 WAL 帧")
+                    return
+            # 注意：这里**不能**无条件清 just_rebuilt。
+            # 否则 _rebuild 刚把它设成 True，下一次 tick 一进来就被这个 else 清掉，
+            # 豁免永远用不上（实测就是这个原因，仍每 20s 重解一次）。
+            # 它只应该在"豁免用掉"或"确实发生了一次正常增量"时失效，
+            # 后者由下面的 applied 推进自然覆盖。
+            elif not main_changed:
+                st.just_rebuilt = False
             st.src_size, st.src_mtime = src_stat.st_size, src_stat.st_mtime_ns
             st.wal_size, st.wal_mtime = wal_size, wal_mtime
             st.synced_at = time.time()
@@ -583,6 +612,11 @@ class Syncer:
             self.log(f"[sync] {st.name} 重建期间主库或世代变化，重试（第 {attempt + 1} 次）")
 
         st.rebuilds += 1
+        # 标记"刚重解过"：此时缓存 = 主库@before + WAL[32,wal_before)，两边对齐。
+        # 下一轮 tick 若遇到换代，_recover_tail 会因 applied==32 返回 complete=False，
+        # 若不加这个标记就会立刻再整库重解一遍 —— 重解又把 applied 设回 32，
+        # 死循环。实测 8 分钟 35 次、累计 745 次全栽在这里。
+        st.just_rebuilt = True
         # 基线必须记"我们实际消费到的地方"，不是"最后看到的地方"。
         # 这份副本 = 主库@before + WAL[32, wal_before)。若把 wal_after 记成已消费，
         # 复制期间新增的帧就会被 tick 的 `(wal_size, wal_mtime) 未变` 判掉、永久跳过
