@@ -1,0 +1,1463 @@
+/* 本地快照（/api/*）和静态演示（mock.js）共用同一渲染层。 */
+(function () {
+  "use strict";
+
+  var mock = window.MockSource || {};
+  var snapshot = document.body.dataset.source === "snapshot";
+  var $ = function (id) { return document.getElementById(id); };
+
+  var LS = {
+    get: function (k, d) { try { var v = localStorage.getItem(k); return v === null ? d : v; } catch (e) { return d; } },
+    set: function (k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  };
+
+  /* ================= 状态 ================= */
+  var st = {
+    self: snapshot ? { name: "我", username: "" } : (mock.self || { name: "我", username: "me" }),
+    sessions: [],
+    hidden: [],
+    current: null,
+    msgs: {},          // sid -> 已加载消息
+    sel: {},           // sid -> Set(mid)
+    range: {},         // sid -> {from,to,label,day}
+    results: [],       // 生成结果
+    tasks: [],
+    cfg: {},           // sid -> 本群配置
+    gcfg: null,        // 全局配置
+    loading: false,
+    pageError: false,
+    hasMore: false,
+    nextBefore: null,
+    view: "chat",
+    tab: "pick",
+    ptab: "all",
+    detail: null,
+    histOpen: null,
+    collapsed: LS.get("chatview.resultcollapsed", "0") === "1",
+    currentResult: {},
+    genTimer: null,
+    sessionStatus: "loading"
+  };
+
+  /* ================= 工具 ================= */
+  function esc(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+  function pad(n) { return n < 10 ? "0" + n : "" + n; }
+  function dayKey(t) { var d = new Date(t); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
+  function todayStart() { var d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }
+  function fmtMD(t) { var d = new Date(t); return (d.getMonth() + 1) + "月" + d.getDate() + "日"; }
+
+  var COLORS = ["#5b8def", "#e8734a", "#2fa97a", "#a065d6", "#d94f6a", "#3f9fb5", "#c9973a", "#6b7f99"];
+  function colorOf(k) {
+    if (mock.avatarColor) { try { return mock.avatarColor(String(k || "")); } catch (e) {} }
+    var h = 0, s = String(k || "");
+    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 99991;
+    return COLORS[h % COLORS.length];
+  }
+  function initials(n) {
+    if (mock.initials) { try { var r = mock.initials(String(n || "")); if (r) return r; } catch (e) {} }
+    n = String(n || "").trim();
+    if (!n) return "?";
+    if (/[\u4e00-\u9fa5]/.test(n)) return n.length <= 2 ? n.slice(-1) : n.slice(-2);
+    return n.slice(0, 2).toUpperCase();
+  }
+  function avatarHTML(name, size, key, username, has, eager) {
+    var cls = size ? " " + size : "";
+    var label = String(name || "");
+    var img = snapshot && username && has
+      ? '<img src="/api/avatar?u=' + encodeURIComponent(username) + '" alt=""' +
+        (eager ? "" : ' loading="lazy"') + ' onerror="this.remove()">'
+      : "";
+    return '<div class="avatar' + cls + '" style="background:' + colorOf(String(key || label)) + '">' +
+      "<span>" + esc(initials(label)) + "</span>" + img + "</div>";
+  }
+
+  var toastTimer = null;
+  function toast(text) {
+    var el = $("toast");
+    if (!el) return;
+    el.textContent = text;
+    el.classList.add("show");
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(function () { el.classList.remove("show"); }, 1700);
+  }
+
+  /* ================= 数据层（逐条容错） ================= */
+  async function readAPI(path, params) {
+    var query = params ? "?" + params : "";
+    var response = await fetch(path + query, { mode: "same-origin", cache: "no-store" });
+    if (!response.ok) throw new Error("API returned " + response.status);
+    return response.json();
+  }
+
+  function normalizeSession(s) {
+    if (!s || typeof s !== "object") return null;
+    var id = s.id != null ? String(s.id) : "";
+    if (!id) return null;
+    var type = (s.type === "room" || s.type === "c2c" || s.type === "official" || s.type === "self") ? s.type : "c2c";
+    return {
+      id: id,
+      name: (typeof s.name === "string" && s.name) ? s.name : id,
+      type: type,
+      members: Number.isFinite(s.members) ? s.members : 0,
+      pinned: !!s.pinned,
+      muted: !!s.muted,
+      unread: Number.isFinite(Number(s.unread)) ? Number(s.unread) : 0,
+      lastTime: Number(s.lastTime) || 0,
+      lastText: typeof s.lastText === "string" ? s.lastText : "",
+      draft: typeof s.draft === "string" ? s.draft : "",
+      hasAvatar: !!s.hasAvatar
+    };
+  }
+
+  var HIDDEN_IDS = ["weixin", "filehelper", "brandsessionholder", "weixinreminder", "notifymessage", "medianote", "weibo", "qqmail", "newsapp"];
+
+  function isChatSession(s) {
+    if (s.type !== "room" && s.type !== "c2c") return false;
+    if (HIDDEN_IDS.indexOf(s.id) >= 0) return false;
+    if (/^gh_/.test(s.id)) return false;
+    return true;
+  }
+
+  async function fetchSessions() {
+    if (!snapshot) {
+      var mraw = await mock.listSessions();
+      var mkeep = [], mdrop = [];
+      (mraw || []).forEach(function (raw) {
+        var s = normalizeSession(raw);
+        if (!s) return;
+        if (isChatSession(s)) mkeep.push(s); else mdrop.push(s);
+      });
+      return { self: mock.self, sessions: mkeep, hidden: mdrop };
+    }
+    var result = await readAPI("/api/sessions");
+    if (!result || typeof result !== "object") throw new Error("Invalid session response");
+    var self = result.self && typeof result.self === "object"
+      ? { name: typeof result.self.name === "string" ? result.self.name : "我",
+          username: typeof result.self.username === "string" ? result.self.username : "",
+          avatar: !!result.self.avatar }
+      : { name: "我", username: "", avatar: false };
+    var list = Array.isArray(result.sessions) ? result.sessions : [];
+    var keep = [], drop = [];
+    list.forEach(function (raw) {
+      var s = normalizeSession(raw);
+      if (!s) return;                      // 脏数据直接丢弃，不拖垮整页
+      if (isChatSession(s)) keep.push(s); else drop.push(s);
+    });
+    return { self: self, sessions: keep, hidden: drop };
+  }
+
+  function normalizeMsg(m, fallbackSeq) {
+    if (!m || typeof m !== "object") return null;
+    var id = m.id != null ? String(m.id) : "";
+    if (!id) return null;
+    var seq = Number(m.seq);
+    if (!Number.isFinite(seq)) seq = Number(fallbackSeq) || Date.now();
+    var kind = typeof m.kind === "string" && m.kind ? m.kind.toLowerCase() : "text";
+    var sender = "?";
+    if (m.isSelf) sender = st.self.name || "我";
+    else if (typeof m.sender === "string") sender = m.sender || "?";
+    else if (m.sender && typeof m.sender.name === "string") sender = m.sender.name || "?";
+    var media = (m.media && typeof m.media === "object") ? m.media : {};
+    return {
+      id: id,
+      seq: seq,
+      kind: kind,
+      isSelf: !!m.isSelf,
+      sender: sender,
+      senderUser: (m.sender && typeof m.sender.username === "string") ? m.sender.username : "",
+      senderAvatar: !!(m.sender && m.sender.avatar),
+      text: typeof m.text === "string" ? m.text : (media.title || media.filename || ""),
+      media: media,
+      quote: (m.quote && typeof m.quote === "object") ? m.quote : null
+    };
+  }
+
+  async function fetchPage(sid, before) {
+    if (!snapshot) return mock.fetchMessages(sid, before, 30);
+    var params = new URLSearchParams({ session: sid, limit: "30" });
+    if (before !== null && before != null) params.set("before", before);
+    var result = await readAPI("/api/messages", params);
+    if (!result || typeof result !== "object") throw new Error("Invalid message response");
+    var items = Array.isArray(result.items) ? result.items : [];
+    var clean = [];
+    var lastSeq = null;
+    items.forEach(function (raw) {
+      var m = normalizeMsg(raw, lastSeq);
+      if (m) { clean.push(m); lastSeq = m.seq; }
+    });
+    return {
+      items: clean,
+      hasMore: !!result.hasMore,
+      nextBefore: typeof result.nextBefore === "string" ? result.nextBefore : null,
+      total: Number.isFinite(Number(result.total)) ? Number(result.total) : clean.length
+    };
+  }
+
+  function sessionById(sid) {
+    return st.sessions.find(function (s) { return s.id === sid; }) || null;
+  }
+
+  /* ================= 配置 ================= */
+  function defaultGlobalCfg() {
+    return {
+      sys: true, noise: true, words: true, non: false,
+      wordList: ["限时", "扫码", "领券", "加微信", "招聘", "拼团", "转发", "砍价"],
+      prompt: "你是聊天记录整理助手。输入为按时间排序的消息，输出简洁可执行的中文总结，不编造未出现的信息。\n按「结论 / 关键数据 / 待办 / 待确认」四段输出。",
+      schedTime: "23:30",
+      schedRange: "当天 00:00 至今"
+    };
+  }
+  function gcfg() {
+    if (!st.gcfg) st.gcfg = defaultGlobalCfg();
+    return st.gcfg;
+  }
+  function cfgOf(sid) {
+    if (!st.cfg[sid]) {
+      var g = gcfg();
+      st.cfg[sid] = {
+        sys: g.sys, noise: g.noise, words: g.words, non: g.non,
+        wordList: g.wordList.slice(),
+        prompt: "",                       // 空 = 用全局
+        schedOn: false,
+        schedTime: g.schedTime,
+        schedRange: g.schedRange,
+        last: ""
+      };
+    }
+    return st.cfg[sid];
+  }
+  function effectivePrompt(sid) {
+    var c = cfgOf(sid);
+    return (c.prompt && c.prompt.trim()) ? c.prompt : gcfg().prompt;
+  }
+
+  /* ================= 会话列表 ================= */
+  function renderSessions() {
+    var searchEl = $("search");
+    var q = searchEl ? searchEl.value.trim().toLowerCase() : "";
+    if (st.sessionStatus === "loading") {
+      $("sbList").innerHTML = '<div class="load-hint">正在加载会话…</div>';
+      return;
+    }
+    if (st.sessionStatus === "error") {
+      $("sbList").innerHTML = '<div class="load-hint" style="padding:20px 8px">会话加载失败 <button type="button" data-retry="sessions" style="text-decoration:underline">重试</button></div>';
+      return;
+    }
+    var list = st.sessions.filter(function (s) {
+      return !q || (s.name + " " + (s.lastText || "")).toLowerCase().indexOf(q) >= 0;
+    });
+    if (!list.length) {
+      $("sbList").innerHTML = '<div class="load-hint" style="padding:22px 0">' + (q ? "没有匹配的聊天" : "没有聊天") + "</div>";
+    } else {
+      $("sbList").innerHTML = list.map(function (s) {
+        var on = (s.id === st.current && st.view === "chat") ? " active" : "";
+        var pin = s.pinned ? " pinned" : "";
+        var un = s.unread || 0;
+        var cnt = st.results.filter(function (r) { return r.sid === s.id; }).length;
+        var mark = un > 0 ? '<span class="badge-unread">' + (un > 99 ? "99+" : un) + "</span>" : "";
+        var sum = cnt ? '<span class="badge-sum">' + cnt + "份</span>" : "";
+        var tag = (s.type === "room" && !/群$/.test(s.name)) ? '<span class="badge-tag">群</span>' : "";
+        var draft = s.draft ? " draft" : "";
+        var preview = s.draft ? s.draft : (s.lastText || "");
+        return '<div class="session' + on + pin + '" data-sid="' + esc(s.id) + '" role="option" aria-selected="' + (on ? "true" : "false") + '">' +
+          avatarHTML(s.name, "", s.id, s.id, s.hasAvatar) +
+          '<div class="s-main">' +
+            '<div class="s-row"><div class="s-name">' + esc(s.name) + tag + "</div>" +
+            '<div class="s-time">' + (s.lastTime ? fmtListTime(s.lastTime) : "") + "</div></div>" +
+            '<div class="s-row"><div class="s-prev' + draft + '">' + esc(preview) + "</div>" +
+            '<div class="s-meta">' + sum + mark + "</div></div>" +
+          "</div></div>";
+      }).join("");
+    }
+    $("footStat").textContent = st.sessions.length + " 个聊天" + (snapshot ? "" : " · 演示");
+    $("hiddenChip").textContent = "已隐藏 " + st.hidden.length;
+    $("navSumCount").textContent = st.results.length;
+    if (st.current) {
+      var openCnt = st.results.filter(function (r) { return r.sid === st.current; }).length;
+      var tabHist = document.querySelector('.tab[data-tab="hist"]');
+      if (tabHist) tabHist.textContent = "历史";
+    }
+  }
+
+  function fmtListTime(ts) {
+    var d = new Date(ts), now = new Date();
+    if (d.toDateString() === now.toDateString()) return pad(d.getHours()) + ":" + pad(d.getMinutes());
+    var y = new Date(now); y.setDate(y.getDate() - 1);
+    if (d.toDateString() === y.toDateString()) return "昨天";
+    var diff = (now - d) / 86400000;
+    if (diff < 7) return "周" + "日一二三四五六"[d.getDay()];
+    return (d.getMonth() + 1) + "/" + d.getDate();
+  }
+  function fmtSize(n) {
+    if (!n) return "";
+    if (n < 1024) return n + "B";
+    if (n < 1048576) return (n / 1024).toFixed(1) + "KB";
+    return (n / 1048576).toFixed(1) + "MB";
+  }
+
+  /* ================= 消息渲染（全部展示，不做过滤标记） ================= */
+  var NON_TEXT = ["image", "voice", "video", "file", "emoticon", "link", "miniprogram", "location", "card", "chathistory", "channels", "pay"];
+
+  var ICON = {
+    image: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7"><rect x="3" y="4" width="18" height="16" rx="3"/><circle cx="9" cy="10" r="1.6"/><path d="M4 18l5-5 4 4 3-3 4 4"/></svg>',
+    voice: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M4 10v4M9 7v10M14 9v6M19 11v2"/></svg>',
+    file: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z"/><path d="M14 3v5h5"/></svg>',
+    emoticon: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M8.5 14.5a4.2 4.2 0 0 0 7 0"/><circle cx="9" cy="10" r=".9" fill="currentColor"/><circle cx="15" cy="10" r=".9" fill="currentColor"/></svg>',
+    other: '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7"><circle cx="12" cy="12" r="9"/><path d="M12 8v5M12 16h.01"/></svg>'
+  };
+
+  function placeholder(kind, text, meta) {
+    var ic = ICON[kind] || ICON.other;
+    var label = kind === "image" ? "图片" : kind === "voice" ? "语音" : kind === "file" ? "文件"
+      : kind === "emoticon" ? "表情" : kind === "link" ? "链接" : "非文本";
+    var detail = kind === "voice" ? (meta || "") : (text || "");
+    var tail = (!detail || detail === label) ? "" : " · " + detail;
+    return '<div class="ph">' + ic + "<span>" + esc(label) + esc(tail) + "</span></div>";
+  }
+
+  function realMsgs() { return st.msgs[st.current] || []; }
+  function selSet() { if (!st.sel[st.current]) st.sel[st.current] = new Set(); return st.sel[st.current]; }
+
+  function atMarkup(text) {
+    return esc(text).replace(/@[^\s@,，。:：]{1,16}/g, function (m) {
+      return '<span class="at">' + m + "</span>";
+    }).replace(/(https?:\/\/[^\s<]+)/g, function (m) {
+      return '<a href="' + m + '" target="_blank" rel="noopener">' + m + "</a>";
+    });
+  }
+
+  function imgCard(md) {
+    var w = Number(md.w) || 200, h = Number(md.h) || 150;
+    if (!snapshot) staticOrMockImage(md, w, h);
+    if (!snapshot) {
+      try { return mock.photo(md.alt || "", md.variant || "street", w, h); } catch (e) {}
+      return placeholder("image", md.filename || "");
+    }
+    if (!md.md5) return placeholder("image", md.filename || "");
+    var dim = 'style="width:' + Math.min(200, w) + "px;aspect-ratio:" + w + "/" + h + '"';
+    return '<div class="msg-image" data-w="' + w + '" data-h="' + h + '" ' + dim + ">" +
+      '<img src="/api/media/image?thumb=1&md5=' + esc(md.md5) + '" loading="lazy" alt="" ' +
+      'data-full="/api/media/image?md5=' + esc(md.md5) + '" ' +
+      "onerror=\"this.closest('.msg-image').classList.add('failed')\">" +
+      '<div class="img-fallback">图片不在本地</div></div>';
+  }
+  function staticOrMockImage() { /* 占位，保持可读 */ }
+
+  function renderMsg(m) {
+    if (m.kind === "system") {
+      return '<div class="sys-msg"><span>' + esc(m.text) + "</span></div>";
+    }
+    var self = !!m.isSelf;
+    var on = selSet().has(m.id);
+    var md = m.media || {};
+    var body = "";
+
+    switch (m.kind) {
+      case "image":
+        body = imgCard(md);
+        break;
+      case "voice": {
+        var dur = Number(md.duration) || 0;
+        body = '<div class="ph">' + ICON.voice + "<span>" + esc(dur ? "语音 · " + dur + '"' : "语音") + "</span></div>";
+        break;
+      }
+      case "video": {
+        if (snapshot && md.md5) {
+          var w = Number(md.w) || 220, h = Number(md.h) || 150;
+          body = '<div class="msg-video" data-video="' + esc(md.md5) + '" style="width:' + Math.min(220, w) + "px;aspect-ratio:" + w + "/" + h + '">' +
+            '<img class="v-cover" src="/api/media/cover?md5=' + esc(md.md5) + '" loading="lazy" alt="" onerror="this.remove()">' +
+            '<div class="play-badge"><span><svg viewBox="0 0 24 24" width="15" height="15" fill="#fff"><path d="M9 7l9 5-9 5z"/></svg></span></div>' +
+            (md.duration ? '<div class="video-len">' + esc(md.duration) + '"</div>' : "") + "</div>";
+        } else {
+          body = placeholder("video", md.title || "", md.duration ? md.duration + '"' : "");
+        }
+        break;
+      }
+      case "file": {
+        var ext = String(md.ext || "doc").toLowerCase();
+        var href = snapshot
+          ? "/api/media/file?name=" + encodeURIComponent(md.filename || "") + "&size=" + (md.size || 0)
+          : "#";
+        body = '<a class="file-card" href="' + href + '"' + (snapshot ? " download" : ' data-toast="演示模式没有文件"') + ">" +
+          '<div class="file-ico ' + esc(ext) + '">' + ICON.file + "</div>" +
+          '<div class="file-info"><div class="file-name">' + esc(md.filename || "文件") + "</div>" +
+          '<div class="file-size">' + esc(fmtSize(md.size) || ext.toUpperCase()) + "</div></div></a>";
+        break;
+      }
+      case "emoticon": {
+        if (snapshot && md.md5) {
+          body = '<div class="msg-emoticon"><img src="/api/media/image?md5=' + esc(md.md5) + '" alt="" loading="lazy" ' +
+            "onerror=\"this.parentNode.classList.add('failed')\">" +
+            '<span class="emo-fallback">表情</span></div>';
+        } else {
+          body = placeholder("emoticon", "表情");
+        }
+        break;
+      }
+      case "link": {
+        var thumb = md.thumb && /^https?:/.test(md.thumb)
+          ? '<div class="link-thumb"><img src="' + esc(md.thumb) + '" alt="" loading="lazy" onerror="this.parentNode.remove()"></div>'
+          : "";
+        body = '<a class="link-card" href="' + esc(md.url || "#") + '" target="_blank" rel="noopener">' +
+          '<div class="link-body"><div class="link-title">' + esc(md.title || "链接") + "</div>" +
+          (md.desc ? '<div class="link-desc">' + esc(md.desc) + "</div>" : "") +
+          '<div class="link-src">' + esc(md.source || "链接") + "</div></div>" + thumb + "</a>";
+        break;
+      }
+      case "miniprogram":
+        body = '<div class="mini-card" data-toast="小程序：' + esc(md.app || "") + '">' +
+          '<div class="mini-head">' + avatarHTML(md.app || "小程序", "", md.app || "mini", "", false) +
+          "<span>" + esc(md.app || "小程序") + "</span></div>" +
+          '<div class="mini-body"><div class="mini-title">' + esc(md.title || "") + "</div>" +
+          '<div class="mini-foot"><span>小程序</span><span class="mini-logo">打开</span></div></div></div>';
+        break;
+      case "location":
+        body = '<div class="bubble loc-card"><div class="loc-name">' + esc(md.label || md.poi || "位置") + "</div>" +
+          '<div class="loc-sub">' + esc([md.poi, md.city].filter(Boolean).join(" · ")) + "</div></div>";
+        break;
+      case "card":
+        body = '<div class="bubble card-card">' +
+          avatarHTML(md.nickname || "名片", "sm", md.username || "card", "", false) +
+          '<div><div class="card-name">' + esc(md.nickname || "名片") + "</div>" +
+          '<div class="card-sub">个人名片</div></div></div>';
+        break;
+      case "chathistory":
+        body = '<div class="bubble history-card">' +
+          '<div class="h-title">' + esc(md.title || "聊天记录") + (md.count ? "（" + md.count + " 条）" : "") + "</div>" +
+          (md.preview ? '<div class="h-preview">' + esc(md.preview) + "</div>" : "") + "</div>";
+        break;
+      case "channels":
+        body = '<div class="bubble history-card"><div class="h-title">[视频号] ' + esc(md.title || "") + "</div>" +
+          (md.desc ? '<div class="h-preview">' + esc(md.desc) + "</div>" : "") + "</div>";
+        break;
+      case "pay":
+        body = '<div class="bubble pay-card"><span class="pay-ico">' + esc(md.pay === "红包" ? "🧧" : "💸") + "</span>" +
+          "<span>" + esc(md.title || md.pay || "转账") + "</span></div>";
+        break;
+      case "note":
+      case "solitaire":
+        body = '<div class="bubble history-card"><div class="h-title">' + atMarkup(m.text || "") + "</div></div>";
+        break;
+      case "call":
+        return '<div class="sys-msg"><span>' + esc(m.text || "[通话]") + "</span></div>";
+      case "quote": {
+        var q = m.quote || {};
+        body = '<div class="bubble"><div class="quote-block"><div class="q-text">' +
+          esc((q.author ? q.author + "：" : "") + (q.text || "")) + "</div></div>" +
+          atMarkup(m.text || "") + "</div>";
+        break;
+      }
+      default:
+        body = NON_TEXT.indexOf(m.kind) >= 0
+          ? placeholder(m.kind, m.text, "")
+          : '<div class="bubble">' + atMarkup(m.text || "") + "</div>";
+    }
+
+    var cls = "msg" + (self ? " self" : "") + (on ? " sel" : "");
+    return '<div class="' + cls + '" data-mid="' + esc(m.id) + '">' +
+      '<button class="pick" data-pick="' + esc(m.id) + '" aria-label="选择">' + (on ? "✓" : "") + "</button>" +
+      avatarHTML(self ? (st.self.name || "我") : m.sender, "sm",
+        self ? st.self.username : m.sender, self ? st.self.username : m.senderUser,
+        self ? !!st.self.avatar : m.senderAvatar, true) +
+      '<div class="msg-body">' +
+        (!self && m.kind !== "system" ? '<div class="msg-sender">' + esc(m.sender || "") + "</div>" : "") +
+        body +
+      "</div></div>";
+  }
+
+  function renderChat() {
+    var body = $("chatBody");
+    var list = realMsgs();
+    if (!list.length) {
+      body.innerHTML = '<div class="load-hint" style="padding:30px 0">' +
+        (st.loading ? "加载中…" : "该聊天没有可显示的消息") + "</div>";
+      updateStats();
+      return;
+    }
+    var html = "";
+    if (st.pageError) {
+      html += '<div class="load-hint">更早消息加载失败 <button type="button" data-retry="older" style="text-decoration:underline">重试</button></div>';
+    } else if (st.hasMore) {
+      html += '<div class="load-hint">向上滚动加载更早消息</div>';
+    }
+    var prevDay = "";
+    list.forEach(function (m) {
+      var dk = dayKey(m.seq);
+      if (dk !== prevDay) {
+        var label = dk === dayKey(Date.now()) ? "今天 " + fmtMD(m.seq)
+          : dk === dayKey(Date.now() - 86400000) ? "昨天 " + fmtMD(m.seq) : fmtMD(m.seq);
+        html += '<div class="time-div"><span>' + esc(label) + "</span></div>";
+        prevDay = dk;
+      }
+      html += renderMsg(m);
+    });
+    body.innerHTML = html;
+    updateStats();
+  }
+
+  function updateStats() {
+    var list = realMsgs();
+    var sel = selSet();
+    var chars = 0;
+    list.forEach(function (m) { if (sel.has(m.id)) chars += (m.text || "").length + 4; });
+    $("selCount").textContent = sel.size;
+    $("statSub").textContent = "共 " + list.length + " 条 · 约 " + Math.round(chars / 1.6) + " tokens";
+    $("genBtn").disabled = sel.size === 0;
+    $("genBtn").textContent = sel.size === 0 ? "请先选择消息" : "生成总结 · " + sel.size + " 条";
+  }
+
+  /* ================= 时间范围 ================= */
+  function rangeOf(kind) {
+    var now = Date.now();
+    if (kind === "today") return { from: todayStart(), to: now, label: "今日" };
+    if (kind === "yesterday") { var y = todayStart() - 86400000; return { from: y, to: todayStart() - 1, label: "昨日" }; }
+    if (kind === "3d") return { from: todayStart() - 2 * 86400000, to: now, label: "近三天" };
+    return null;
+  }
+  function rangeLabel(r) { return r.day ? fmtMD(r.day) : (r.label || fmtMD(r.from)); }
+
+  function applyRange(r) {
+    st.range[st.current] = r;
+    var set = selSet();
+    set.clear();
+    realMsgs().forEach(function (m) {
+      if (m.kind === "system") return;
+      if (m.seq >= r.from && m.seq <= r.to) set.add(m.id);
+    });
+    renderChat();
+    renderTimeRow();
+    toast("已选中 " + set.size + " 条");
+  }
+
+  function renderTimeRow() {
+    var r = st.range[st.current];
+    var btns = document.querySelectorAll(".tbtn[data-range]");
+    Array.prototype.forEach.call(btns, function (b) {
+      b.classList.toggle("on", !!(r && r.label === b.textContent.trim()));
+    });
+  }
+
+  /* ================= 结果区 ================= */
+  function currentResult() {
+    var id = st.currentResult[st.current];
+    var list = st.results.filter(function (r) { return r.sid === st.current; });
+    if (id) {
+      var hit = list.find(function (r) { return r.id === id; });
+      if (hit) return hit;
+    }
+    return list[0] || null;
+  }
+
+  function stripTags(html) {
+    return String(html).replace(/<br\s*\/?>/gi, "\n").replace(/<\/li>/gi, "\n")
+      .replace(/<[^>]+>/g, "");
+  }
+
+  function renderResult(streamText) {
+    if (!st.current) return;
+    var rec = currentResult();
+    var tog = $("resTog");
+    tog.innerHTML = st.collapsed ? "展开 ▾" : "收起 ▴";
+
+    if (!rec && streamText == null) {
+      $("resBody").innerHTML = '<div class="empty"><div>这个群还没有总结</div><div style="font-size:9.5px">勾选消息后点上方生成</div></div>';
+      $("resBody").hidden = st.collapsed;
+      $("resMeta").hidden = true;
+      $("resFoot").hidden = true;
+      return;
+    }
+    var metaText = rec ? (rec.date + " " + rec.hm + " · " + rec.count + " 条 · " + rec.model) : "生成中…";
+    if (streamText != null) metaText = "生成中 · 正在整理 " + selSet().size + " 条";
+    $("resMeta").textContent = metaText;
+    $("resMeta").hidden = st.collapsed;
+    $("resBody").hidden = st.collapsed;
+    $("resFoot").hidden = st.collapsed;
+    if (st.collapsed) { $("resBody").innerHTML = ""; return; }
+    if (streamText != null) { $("resBody").textContent = streamText; return; }
+    $("resBody").innerHTML = rec.body || "";
+    $("resFoot").hidden = false;
+  }
+
+  function setCollapsed(v) {
+    st.collapsed = v;
+    LS.set("chatview.resultcollapsed", v ? "1" : "0");
+    renderResult();
+  }
+
+  /* ================= 标签 / 视图 ================= */
+  function switchTab(name) {
+    st.tab = name;
+    var tabs = document.querySelectorAll(".ops-head .tab");
+    Array.prototype.forEach.call(tabs, function (t) { t.classList.toggle("on", t.dataset.tab === name); });
+    $("pickPane").hidden = name !== "pick";
+    $("histPane").hidden = name !== "hist";
+    $("cfgPane").hidden = name !== "cfg";
+    var tabsBox = document.querySelector(".ops-head .tabs");
+    if (tabsBox) tabsBox.style.visibility = name === "cfg" ? "hidden" : "visible";
+    if (name === "hist") renderHist();
+    if (name === "cfg") fillCfg();
+  }
+
+  function setView(v) {
+    st.view = v;
+    $("workspace").hidden = v !== "chat";
+    $("summaryPage").hidden = v !== "summary";
+    $("settingsPage").hidden = v !== "settings";
+    $("navSummary").classList.toggle("on", v === "summary");
+    $("navSettings").classList.toggle("on", v === "settings");
+    if (v === "summary") renderSummary();
+    if (v === "settings") fillGlobalCfg();
+    renderSessions();
+  }
+
+  async function selectSession(sid) {
+    var session = sessionById(sid);
+    if (!session) return;
+    st.current = sid;
+    st.sel[sid] = st.sel[sid] || new Set();
+    st.range[sid] = st.range[sid] || null;
+    st.loading = true;
+    st.pageError = false;
+    st.hasMore = false;
+    st.nextBefore = null;
+    st.histOpen = null;
+
+    $("chatTitle").textContent = session.name;
+    $("chatSub").textContent = (session.type === "room" && session.members ? session.members + " 位成员 · " : "") + "只读";
+    setView("chat");
+    switchTab("pick");
+    $("chatBody").innerHTML = '<div class="load-hint">加载中…</div>';
+    renderSessions();
+
+    var hash = "#session=" + encodeURIComponent(sid);
+    if (location.hash !== hash) { try { history.replaceState(null, "", hash); } catch (e) {} }
+    $("app").classList.add("mobile-chat");
+
+    var res;
+    try {
+      res = await fetchPage(sid, null);
+    } catch (error) {
+      if (st.current !== sid) return;
+      st.loading = false;
+      $("chatBody").innerHTML = '<div class="load-hint">消息加载失败 <button type="button" data-retry="messages" style="text-decoration:underline">重试</button></div>';
+      return;
+    }
+    if (st.current !== sid) return;
+    st.msgs[sid] = res.items.slice();
+    st.hasMore = res.hasMore;
+    st.nextBefore = res.nextBefore;
+    st.loading = false;
+    renderChat();
+    renderTimeRow();
+    renderResult();
+    $("chatBody").scrollTop = $("chatBody").scrollHeight;
+  }
+
+  async function loadMore() {
+    if (st.loading || !st.hasMore || !st.current) return;
+    var sid = st.current;
+    var before = snapshot ? st.nextBefore : (st.msgs[sid] && st.msgs[sid].length ? st.msgs[sid][0].seq : null);
+    if (before == null) return;
+    st.loading = true;
+    var res;
+    try {
+      res = await fetchPage(sid, before);
+    } catch (error) {
+      if (st.current !== sid) return;
+      st.loading = false;
+      st.pageError = true;
+      renderChat();
+      return;
+    }
+    if (st.current !== sid) return;
+    var scrollEl = $("chatBody");
+    var prevH = scrollEl.scrollHeight, prevTop = scrollEl.scrollTop;
+    if (res.items.length) st.msgs[sid] = res.items.concat(st.msgs[sid]);
+    st.hasMore = res.hasMore;
+    st.nextBefore = res.nextBefore;
+    st.loading = false;
+    st.pageError = false;
+    renderChat();
+    scrollEl.scrollTop = scrollEl.scrollHeight - prevH + prevTop;
+  }
+
+  /* ================= 历史（就地展开） ================= */
+  function renderHist() {
+    var list = st.results.filter(function (r) { return r.sid === st.current; });
+    if (!list.length) {
+      $("histBody").innerHTML = '<div class="load-hint" style="padding:34px 0;line-height:1.9">这个群还没有总结<br><span style="font-size:9.5px">在「选择」里勾选消息后生成</span></div>';
+      return;
+    }
+    var openId = st.histOpen;
+    var html = "", last = "";
+    list.forEach(function (r) {
+      if (r.date !== last) { html += '<div class="hgroup">' + esc(r.date) + "</div>"; last = r.date; }
+      var isOpen = r.id === openId;
+      html += '<div class="hitem' + (isOpen ? " open" : "") + '" data-rid="' + esc(r.id) + '">' +
+        '<div class="hitem-top"><div class="h-main"><div class="h-t">' + r.count + " 条 · " + esc(r.range) +
+          (r.task ? '<span class="tag-sess">定时</span>' : "") + "</div>" +
+          '<div class="h-s"><span>' + esc(r.model) + "</span><span>" + esc(r.hm) + "</span></div></div>" +
+        '<div class="h-x">' + (isOpen ? "收起 ▴" : "展开 ▾") + "</div></div>";
+      if (isOpen) {
+        html += '<div class="h-expand">' + (r.body || "") +
+          '<div class="h-act"><button data-hact="copy" data-hid="' + esc(r.id) + '">复制</button>' +
+          '<button data-hact="sum" data-hid="' + esc(r.id) + '">在汇总中心查看</button></div></div>';
+      }
+      html += "</div>";
+    });
+    $("histBody").innerHTML = html;
+  }
+
+  /* ================= 汇总中心 ================= */
+  function renderSummary() {
+    if (st.ptab === "tasks") { renderTasks(); return; }
+    if (st.detail) { renderDetail(); return; }
+    if (!st.results.length) {
+      $("summaryBody").innerHTML = '<div class="load-hint" style="padding:50px 0;line-height:1.9">还没有生成结果<br><span style="font-size:9.5px">在右侧勾选消息后点击生成</span></div>';
+      return;
+    }
+    var html = '<div class="sum-toolbar"><input class="sum-search" id="sumQ" placeholder="搜索会话名或日期">' +
+      '<span class="sum-hint">共 ' + st.results.length + " 份 · " +
+      new Set(st.results.map(function (r) { return r.sid; })).size + " 个会话</span></div>";
+    var last = "";
+    st.results.forEach(function (r) {
+      if (r.date !== last) { html += '<div class="rgroup">' + esc(r.date) + "</div>"; last = r.date; }
+      html += '<div class="ritem" data-rid="' + esc(r.id) + '">' +
+        '<div class="r-ico"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h9l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M8 13h8M8 17h5"/></svg></div>' +
+        '<div class="r-main"><div class="r-t">' + esc(r.name) +
+          (r.type === "room" ? '<span class="tag-sess">群</span>' : "") +
+          (r.task ? '<span class="tag-sess">定时</span>' : "") + "</div>" +
+          '<div class="r-s"><span>' + r.count + " 条</span><span>" + esc(r.range) + "</span><span>" + esc(r.model) + "</span></div></div>" +
+        '<div class="r-x">' + esc(r.hm) + "</div></div>";
+    });
+    $("summaryBody").innerHTML = html;
+    var q = $("sumQ");
+    if (q) q.addEventListener("input", function () {
+      var v = this.value.trim().toLowerCase();
+      Array.prototype.forEach.call(document.querySelectorAll(".ritem"), function (n) {
+        var r = st.results.find(function (x) { return x.id === n.dataset.rid; });
+        n.style.display = (!v || (r.name + r.date + r.range).toLowerCase().indexOf(v) >= 0) ? "" : "none";
+      });
+    });
+  }
+
+  function renderDetail() {
+    var r = st.detail;
+    $("summaryBody").innerHTML = '<div class="r-detail">' +
+      '<button class="back-link" id="backList">‹ 返回列表</button>' +
+      '<div class="res-meta-line" style="margin:0">' + esc(r.name) + " · " + r.count + " 条 · " +
+      esc(r.range) + " · " + esc(r.model) + " · " + esc(r.date) + " " + esc(r.hm) + "</div>" +
+      '<div class="r-doc"><div class="res-body">' + (r.body || "") + "</div></div>" +
+      '<div class="row"><button class="ghost" id="dCopy">复制</button>' +
+      '<button class="ghost" id="dOpen">回到该聊天</button></div></div>';
+  }
+
+  function renderTasks() {
+    var html = '<div class="sum-toolbar"><span class="sum-hint">定时任务按全局管理，一条任务可覆盖多个会话</span>' +
+      '<button class="ghost" id="newTask" style="margin-left:auto;height:26px;font-size:10.5px">+ 新建任务</button></div>';
+    if (!st.tasks.length) {
+      html += '<div class="load-hint" style="padding:30px 0">暂无定时任务</div>';
+    }
+    st.tasks.forEach(function (t) {
+      html += '<div class="task"><div class="t-main">' +
+        '<div class="t-t">' + esc(t.name) +
+          '<span class="tag-sess">' + esc(t.time) + "</span>" +
+          (t.on ? "" : '<span class="tag-sess">已暂停</span>') + "</div>" +
+        '<div class="t-s">' + esc(t.range) + " · " + esc(t.last || "尚无运行记录") + "</div>" +
+        '<div class="t-sess">' + (t.names || []).map(function (n) { return '<span class="tag-sess">' + esc(n) + "</span>"; }).join("") + "</div></div>" +
+        '<div class="t-act"><button class="mini-btn" data-run="' + esc(t.id) + '">立即跑</button>' +
+        '<label class="sw sm"><input type="checkbox" data-tog="' + esc(t.id) + '"' + (t.on ? " checked" : "") + '><i></i></label></div></div>';
+    });
+    $("summaryBody").innerHTML = html;
+  }
+
+  /* ================= 配置页 ================= */
+  function fillCfg() {
+    if (!st.current) return;
+    var s = sessionById(st.current);
+    var cfg = cfgOf(st.current);
+    $("cfgTitle").textContent = s ? s.name : "本群配置";
+    Array.prototype.forEach.call(document.querySelectorAll(".cfg-sw"), function (el) { el.checked = !!cfg[el.dataset.k]; });
+    $("cfgWords").value = cfg.wordList.join(" ");
+    $("cfgPrompt").value = cfg.prompt || "";
+    $("cfgPrompt").placeholder = gcfg().prompt;
+    $("cfgSchedOn").checked = !!cfg.schedOn;
+    $("cfgSchedTime").value = cfg.schedTime;
+    $("cfgSchedRange").value = cfg.schedRange;
+    $("cfgSchedLast").textContent = cfg.last ? "上次运行：" + cfg.last : "上次运行：暂无记录";
+  }
+
+  function fillGlobalCfg() {
+    var g = gcfg();
+    $("gSys").checked = !!g.sys;
+    $("gNoise").checked = !!g.noise;
+    $("gWords").checked = !!g.words;
+    $("gNon").checked = !!g.non;
+    $("gWordsTa").value = g.wordList.join(" ");
+    $("gPrompt").value = g.prompt;
+    $("gSchedTime").value = g.schedTime;
+    $("gSchedRange").value = g.schedRange;
+  }
+
+  /* ================= 日历 ================= */
+  function closeCal() { var p = $("calPop"); if (p) p.remove(); }
+  function drawCal(anchor) {
+    closeCal();
+    var y = st.calMonth.getFullYear(), mo = st.calMonth.getMonth();
+    var startPad = new Date(y, mo, 1).getDay();
+    var days = new Date(y, mo + 1, 0).getDate();
+    var hasSet = {};
+    realMsgs().forEach(function (m) { hasSet[dayKey(m.seq)] = true; });
+    var cells = "", i;
+    for (i = 0; i < startPad; i++) cells += '<div class="cal-d off"></div>';
+    var nowD = new Date();
+    for (var d = 1; d <= days; d++) {
+      var dt = new Date(y, mo, d), dk = dayKey(dt.getTime()), cls = "cal-d";
+      if (nowD.getFullYear() === y && nowD.getMonth() === mo && nowD.getDate() === d) cls += " today";
+      if (hasSet[dk]) cls += " has";
+      var r = st.range[st.current];
+      if (r && r.day && dayKey(r.day) === dk) cls += " sel";
+      cells += '<div class="' + cls + '" data-day="' + dk + '">' + d + "</div>";
+    }
+    var pop = document.createElement("div");
+    pop.className = "cal-pop"; pop.id = "calPop";
+    var opsRect = $("ops").getBoundingClientRect();
+    pop.style.top = (anchor.getBoundingClientRect().bottom - opsRect.top + 6) + "px";
+    pop.style.right = "14px";
+    pop.innerHTML = '<div class="cal-head"><button class="cal-nav" data-cal="-1">‹</button>' +
+      '<div class="cal-title">' + y + " 年 " + (mo + 1) + " 月</div>" +
+      '<button class="cal-nav" data-cal="1">›</button></div>' +
+      '<div class="cal-grid">' + ["日", "一", "二", "三", "四", "五", "六"].map(function (w) { return '<div class="cal-wd">' + w + "</div>"; }).join("") + cells + "</div>";
+    $("ops").appendChild(pop);
+    pop.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      var nav = ev.target.closest("[data-cal]");
+      if (nav) { st.calMonth.setMonth(st.calMonth.getMonth() + Number(nav.dataset.cal)); drawCal(anchor); return; }
+      var dnode = ev.target.closest("[data-day]");
+      if (dnode) {
+        var p = dnode.dataset.day.split("-");
+        var dayStart = new Date(+p[0], +p[1] - 1, +p[2]).getTime();
+        applyRange({ day: dayStart, from: dayStart, to: dayStart + 86400000 - 1 });
+        closeCal();
+      }
+    });
+  }
+
+  /* ================= 生成 ================= */
+  function buildPayload() {
+    var cfg = cfgOf(st.current);
+    var sel = selSet();
+    var out = [], dropped = { sys: 0, noise: 0, words: 0, non: 0 };
+    realMsgs().forEach(function (m) {
+      if (!sel.has(m.id)) return;
+      if (cfg.sys && m.kind === "system") { dropped.sys++; return; }
+      if (cfg.non && NON_TEXT.indexOf(m.kind) >= 0) { dropped.non++; return; }
+      if (m.kind === "system") { out.push(m); return; }
+      var t = (m.text || "").trim();
+      if (cfg.noise && /^(收到|好的|好|嗯+|哦+|在吗|ok|okay|1)$/i.test(t)) { dropped.noise++; return; }
+      if (cfg.words && cfg.wordList.length) {
+        for (var i = 0; i < cfg.wordList.length; i++) {
+          if (cfg.wordList[i] && (m.text || "").indexOf(cfg.wordList[i]) >= 0) { dropped.words++; return; }
+        }
+      }
+      out.push(m);
+    });
+    return { items: out, dropped: dropped };
+  }
+
+  function buildPromptText(items) {
+    var s = sessionById(st.current);
+    var lines = items.map(function (m) {
+      var who = m.isSelf ? (st.self.name || "我") : (m.sender || "?");
+      return "[" + new Date(m.seq).toLocaleString("zh-CN") + "] " + who + "：" + (m.text || "[" + m.kind + "]");
+    });
+    var p = effectivePrompt(st.current);
+    return p.replace(/\{name\}/g, s ? s.name : "")
+      .replace(/\{date\}/g, fmtMD(Date.now()))
+      .replace(/\{count\}/g, String(items.length)) + "\n\n---\n" + lines.join("\n");
+  }
+
+  function normBody(text) {
+    var src = String(text || "").trim();
+    if (!src) return "";
+    // 文本自带分段标题（结论/关键数据/待办/待确认）时按标题切分渲染
+    var marks = ["结论", "关键数据", "待办", "待确认"];
+    var hasMark = marks.some(function (m) { return src.indexOf(m) >= 0; });
+    if (hasMark) {
+      var out = "", buf = [], cur = null;
+      src.split(/\n/).forEach(function (line) {
+        var t = line.trim(), hit = null;
+        for (var i = 0; i < marks.length; i++) {
+          if (t === marks[i] || t === "【" + marks[i] + "】" || t.indexOf(marks[i] + "：") === 0) { hit = marks[i]; break; }
+          if (t.indexOf(marks[i]) === 0 && t.length <= marks[i].length + 1) { hit = marks[i]; break; }
+        }
+        if (hit) {
+          if (cur !== null) out += section(cur, buf);
+          cur = hit; buf = [];
+        } else if (t) {
+          buf.push(t.replace(/^[-·•]\s*/, ""));
+        }
+      });
+      if (cur !== null) out += section(cur, buf);
+      if (out) return out;
+    }
+    // 无标记：整段转义，空行分段
+    return '<h4>总结</h4>' + src.split(/\n{2,}/).map(function (p) {
+      return esc(p).replace(/\n/g, "<br>");
+    }).join("<br><br>");
+  }
+
+  function section(title, lines) {
+    if (!lines.length) return "";
+    if (lines.length === 1) return "<h4>" + esc(title) + "</h4>" + esc(lines[0]) + "\n";
+    return "<h4>" + esc(title) + "</h4><ul>" +
+      lines.map(function (l) { return "<li>" + esc(l) + "</li>"; }).join("") + "</ul>\n";
+  }
+
+  async function doGenerate() {
+    if (!st.current) return;
+    var built = buildPayload();
+    if (!built.items.length) { toast("过滤后没有可发送的内容"); return; }
+
+    setCollapsed(false);
+    $("resFoot").hidden = true;
+    renderResult("");
+
+    var txt;
+    if (snapshot) {
+      try {
+        var resp = await fetch("/api/ai/summarize", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            session: st.current,
+            prompt: buildPromptText(built.items),
+            messages: built.items.map(function (m) {
+              return { time: m.seq, sender: m.isSelf ? (st.self.name || "我") : m.sender, text: m.text, kind: m.kind };
+            })
+          })
+        });
+        if (!resp.ok) throw new Error("AI 接口返回 " + resp.status);
+        var data = await resp.json();
+        txt = data && typeof data.text === "string" ? data.text : "";
+        if (!txt) throw new Error("AI 返回为空");
+      } catch (error) {
+        txt = localFallback(built.items);
+        toast("AI 接口不可用，已用本地摘要（" + error.message + "）");
+      }
+    } else {
+      txt = localFallback(built.items);
+    }
+
+    var plain = String(txt).replace(/<[^>]+>/g, "");
+    var i = 0;
+    clearInterval(st.genTimer);
+    st.genTimer = setInterval(function () {
+      i += 4;
+      if (i >= plain.length) {
+        clearInterval(st.genTimer);
+        archiveResult(built, plain);
+        return;
+      }
+      renderResult(plain.slice(0, i));
+    }, 14);
+  }
+
+  function localFallback(items) {
+    var senders = {};
+    items.forEach(function (m) {
+      if (m.kind === "system") return;
+      var k = m.isSelf ? (st.self.name || "我") : (m.sender || "?");
+      senders[k] = (senders[k] || 0) + 1;
+    });
+    var who = Object.keys(senders).sort(function (a, b) { return senders[b] - senders[a]; });
+    var times = items.map(function (m) { return m.seq; }).sort(function (a, b) { return a - b; });
+    var t0 = new Date(times[0]), t1 = new Date(times[times.length - 1]);
+    var hm = function (d) { return pad(d.getHours()) + ":" + pad(d.getMinutes()); };
+    var span = dayKey(times[0]) === dayKey(times[times.length - 1])
+      ? fmtMD(times[0]) + " " + hm(t0) + " 至 " + hm(t1)
+      : fmtMD(times[0]) + " " + hm(t0) + " 至 " + fmtMD(times[times.length - 1]) + " " + hm(t1);
+    return "结论\n本次共整理 " + items.length + " 条消息，覆盖 " + span + "。\n" +
+      "关键数据\n主要发言人：" + who.slice(0, 6).map(function (n) { return n + "（" + senders[n] + " 条）"; }).join("、") + "\n" +
+      "待办\n接入大模型后，此处将输出四段结构化总结。\n" +
+      "待确认\n当前为本地降级结果，未调用任何模型。";
+  }
+
+  function archiveResult(built, plain) {
+    var s = sessionById(st.current);
+    var r = st.range[st.current];
+    var model = ($("cfModel") && $("cfModel").value) || "未配置";
+    var rec = {
+      id: "r" + Date.now(),
+      sid: st.current,
+      name: s ? s.name : "—",
+      type: s ? s.type : "c2c",
+      date: fmtMD(Date.now()),
+      hm: new Date().toTimeString().slice(0, 5),
+      count: built.items.length,
+      model: model,
+      range: r ? rangeLabel(r) : "手动选择",
+      task: "",
+      body: normBody(plain)
+    };
+    st.results.unshift(rec);
+    st.currentResult[st.current] = rec.id;
+    renderResult();
+    renderSessions();
+    // 存到服务端，刷新不丢。失败不影响页面（内存里已经有了）
+    if (snapshot) {
+      fetch("/api/results", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(rec)
+      }).catch(function () { /* 存不上就算了，不打断用户 */ });
+    }
+    var dsum = built.dropped.sys + built.dropped.noise + built.dropped.words + built.dropped.non;
+    toast("已生成并归档 · " + built.items.length + " 条参与" + (dsum ? " · 过滤 " + dsum + " 条" : ""));
+  }
+
+  /* 启动时把服务端的结果和任务拉回来 */
+  async function loadPersisted() {
+    if (!snapshot) return;
+    try {
+      var rr = await fetch("/api/results", { cache: "no-store" });
+      if (rr.ok) {
+        var rd = await rr.json();
+        if (rd && Array.isArray(rd.items)) st.results = rd.items;
+      }
+    } catch (e) { /* 接口不可用就用空列表 */ }
+    try {
+      var tr = await fetch("/api/tasks", { cache: "no-store" });
+      if (tr.ok) {
+        var td = await tr.json();
+        if (td && Array.isArray(td.items)) st.tasks = td.items;
+      }
+    } catch (e) { /* 同上 */ }
+  }
+
+  /* ================= 事件绑定 ================= */
+  function bind() {
+    $("sbList").addEventListener("click", function (e) {
+      if (e.target.closest('[data-retry="sessions"]')) { loadSessions(); return; }
+      var n = e.target.closest(".session");
+      if (n) selectSession(n.dataset.sid);
+    });
+    $("search").addEventListener("input", renderSessions);
+    $("hiddenChip").addEventListener("click", function () {
+      toast("已隐藏 " + st.hidden.length + " 个：公众号 / 服务号 / 系统号");
+    });
+
+    document.querySelector(".ops-head .tabs").addEventListener("click", function (e) {
+      var t = e.target.closest(".tab");
+      if (t) switchTab(t.dataset.tab);
+    });
+
+    $("chatBody").addEventListener("click", function (e) {
+      var retry = e.target.closest("[data-retry]");
+      if (retry) {
+        if (retry.dataset.retry === "messages") selectSession(st.current);
+        if (retry.dataset.retry === "older") loadMore();
+        return;
+      }
+      var play = e.target.closest(".msg-video[data-video]");
+      if (play) {
+        var video = document.createElement("video");
+        video.src = "/api/media/video?md5=" + encodeURIComponent(play.dataset.video);
+        video.controls = true;
+        video.autoplay = true;
+        video.className = "v-player";
+        play.innerHTML = "";
+        play.appendChild(video);
+        return;
+      }
+      var img = e.target.closest(".msg-image");
+      if (img && !img.classList.contains("failed")) {
+        var src = img.querySelector("img") && img.querySelector("img").dataset.full;
+        if (src) { showLightbox(src); return; }
+      }
+      var t = e.target.closest("[data-pick]") || e.target.closest(".msg");
+      if (t) {
+        var id = t.dataset.pick || t.dataset.mid;
+        if (id) {
+          var set = selSet();
+          if (set.has(id)) set.delete(id); else set.add(id);
+          var row = t.closest(".msg");
+          if (row) {
+            row.classList.toggle("sel", set.has(id));
+            var b = row.querySelector(".pick");
+            if (b) b.textContent = set.has(id) ? "✓" : "";
+          }
+          updateStats();
+          return;
+        }
+      }
+      var tt = e.target.closest("[data-toast]");
+      if (tt) toast(tt.dataset.toast);
+    });
+
+    $("chatBody").addEventListener("scroll", function () {
+      if (!st.pageError && $("chatBody").scrollTop < 120) loadMore();
+    });
+
+    $("unreadBtn").addEventListener("click", async function () {
+      if (!st.current) { toast("先选一个聊天"); return; }
+      var s = sessionById(st.current);
+      var count = s ? (s.unread || 0) : 0;
+      if (!count) { toast("这个聊天没有未读"); return; }
+      if (!snapshot) { toast("演示模式没有未读数据"); return; }
+      toast("正在取未读…");
+      try {
+        var resp = await fetch("/api/unread?session=" + encodeURIComponent(st.current), { cache: "no-store" });
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        var d = await resp.json();
+        var items = (d && d.items) || [];
+        if (!items.length) { toast("没有未读消息"); return; }
+        var set = selSet();
+        items.forEach(function (m) { set.add(m.id); });
+        renderResult();
+        renderSessions();
+        toast("已选 " + items.length + " 条未读");
+      } catch (e) {
+        toast("取未读失败：" + e.message);
+      }
+    });
+
+    document.querySelector("#pickPane .time-row").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-range]");
+      if (!b) return;
+      var r = rangeOf(b.dataset.range);
+      if (r) { applyRange(r); closeCal(); }
+    });
+
+    document.querySelector("#pickPane .qa-row").addEventListener("click", function (e) {
+      var b = e.target.closest("[data-qa]");
+      if (!b) return;
+      var set = selSet();
+      if (b.dataset.qa === "none") set.clear();
+      if (b.dataset.qa === "all") realMsgs().forEach(function (m) { if (m.kind !== "system") set.add(m.id); });
+      renderChat(); renderTimeRow();
+      toast(b.dataset.qa === "none" ? "已清空" : "已选 " + set.size + " 条");
+    });
+
+    $("resTog").addEventListener("click", function () { setCollapsed(!st.collapsed); });
+    $("genBtn").addEventListener("click", doGenerate);
+
+    $("copyBtn").addEventListener("click", function () {
+      var txt = $("resBody").innerText;
+      if (navigator.clipboard) navigator.clipboard.writeText(txt).then(function () { toast("已复制"); }, function () { toast("复制失败"); });
+      else toast("复制失败");
+    });
+    $("toSumBtn").addEventListener("click", function () {
+      st.detail = currentResult() || st.results[0];
+      st.ptab = "all";
+      Array.prototype.forEach.call(document.querySelectorAll(".ptab"), function (x) { x.classList.toggle("on", x.dataset.ptab === "all"); });
+      setView("summary");
+    });
+
+    $("histBody").addEventListener("click", function (e) {
+      var act = e.target.closest("[data-hact]");
+      if (act) {
+        var rec = st.results.find(function (r) { return r.id === act.dataset.hid; });
+        if (act.dataset.hact === "copy") {
+          if (rec && navigator.clipboard) navigator.clipboard.writeText(stripTags(rec.body || "")).then(function () { toast("已复制"); }, function () { toast("复制失败"); });
+        } else {
+          st.detail = rec || st.results[0];
+          st.ptab = "all";
+          Array.prototype.forEach.call(document.querySelectorAll(".ptab"), function (x) { x.classList.toggle("on", x.dataset.ptab === "all"); });
+          setView("summary");
+        }
+        return;
+      }
+      if (e.target.closest(".h-expand")) return;
+      var n = e.target.closest("[data-rid]");
+      if (!n) return;
+      st.histOpen = (st.histOpen === n.dataset.rid) ? null : n.dataset.rid;
+      renderHist();
+    });
+
+    $("cfgBtn").addEventListener("click", function () {
+      if (st.tab === "cfg") { switchTab("pick"); return; }
+      if (!st.current) { toast("先选一个聊天"); return; }
+      switchTab("cfg");
+    });
+    $("cfgBack").addEventListener("click", function () { switchTab("pick"); });
+    $("cfgSave").addEventListener("click", function () {
+      if (!st.current) return;
+      var cfg = cfgOf(st.current);
+      Array.prototype.forEach.call(document.querySelectorAll(".cfg-sw"), function (el) { cfg[el.dataset.k] = el.checked; });
+      cfg.wordList = $("cfgWords").value.split(/[\s,，\n]+/).filter(Boolean);
+      cfg.prompt = $("cfgPrompt").value;
+      cfg.schedOn = $("cfgSchedOn").checked;
+      cfg.schedTime = $("cfgSchedTime").value;
+      cfg.schedRange = $("cfgSchedRange").value;
+      syncTaskFromCfg(st.current);
+      toast("本群配置已保存");
+      switchTab("pick");
+    });
+
+    $("calBtn").addEventListener("click", function (e) {
+      e.stopPropagation();
+      if ($("calPop")) { closeCal(); return; }
+      st.calMonth = new Date(); st.calMonth.setDate(1); st.calMonth.setHours(0, 0, 0, 0);
+      drawCal(e.currentTarget);
+    });
+    document.addEventListener("click", function (e) {
+      if (!e.target.closest("#calPop") && !e.target.closest("#calBtn")) closeCal();
+    });
+
+    $("navSummary").addEventListener("click", function () { st.detail = null; setView("summary"); });
+    $("navSettings").addEventListener("click", function () { setView("settings"); });
+
+    document.querySelector("#summaryPage .page-tabs").addEventListener("click", function (e) {
+      var t = e.target.closest("[data-ptab]");
+      if (!t) return;
+      st.ptab = t.dataset.ptab;
+      st.detail = null;
+      Array.prototype.forEach.call(document.querySelectorAll(".ptab"), function (x) { x.classList.toggle("on", x.dataset.ptab === st.ptab); });
+      renderSummary();
+    });
+
+    $("summaryBody").addEventListener("click", function (e) {
+      var n = e.target.closest(".ritem");
+      if (n) { st.detail = st.results.find(function (x) { return x.id === n.dataset.rid; }); renderSummary(); return; }
+      if (e.target.closest("#backList")) { st.detail = null; renderSummary(); return; }
+      if (e.target.closest("#dCopy")) {
+        if (st.detail && navigator.clipboard) navigator.clipboard.writeText(stripTags(st.detail.body || "")).then(function () { toast("已复制"); }, function () { toast("复制失败"); });
+        return;
+      }
+      if (e.target.closest("#dOpen")) {
+        var sid = st.detail && st.detail.sid;
+        if (sid && sessionById(sid)) selectSession(sid); else toast("该会话不在可见列表");
+        return;
+      }
+      if (e.target.closest("[data-run]")) { toast("定时任务需后端常驻调度"); return; }
+      if (e.target.closest("#newTask")) { toast("新建任务待接后端"); return; }
+    });
+
+    $("summaryBody").addEventListener("change", function (e) {
+      var t = e.target.closest("[data-tog]");
+      if (!t) return;
+      var task = st.tasks.find(function (x) { return x.id === t.dataset.tog; });
+      if (task) { task.on = t.checked; toast(task.name + (task.on ? " 已启用" : " 已暂停")); renderTasks(); }
+    });
+
+    $("themeBtn").addEventListener("click", function () {
+      var n = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
+      document.documentElement.dataset.theme = n;
+      LS.set("chatview.theme", n);
+    });
+
+    $("jumpBtn").addEventListener("click", function () { $("chatBody").scrollTop = $("chatBody").scrollHeight; });
+
+    var backBtn = $("backBtn");
+    if (backBtn) backBtn.addEventListener("click", function () { $("app").classList.remove("mobile-chat"); });
+
+    var sp = $("splitter"), drag = false;
+    if (sp) {
+      sp.addEventListener("mousedown", function (e) { drag = true; sp.classList.add("drag"); document.body.style.cursor = "col-resize"; e.preventDefault(); });
+      document.addEventListener("mousemove", function (e) {
+        if (!drag) return;
+        var r = $("workspace").getBoundingClientRect();
+        var w = Math.max(340, Math.min(r.width * 0.62, r.right - e.clientX - 2));
+        $("ops").style.flex = "0 0 " + w + "px";
+      });
+      document.addEventListener("mouseup", function () { drag = false; sp.classList.remove("drag"); document.body.style.cursor = ""; });
+    }
+
+    /* 全局设置 */
+    $("gSchedRange").addEventListener("change", function () { gcfg().schedRange = this.value; });
+    $("gSchedTime").addEventListener("change", function () { gcfg().schedTime = this.value; });
+    $("cfTemp").addEventListener("input", function () { $("cfTempV").textContent = this.value; });
+    $("cfProvider").addEventListener("change", applyPreset);
+    $("testBtn").addEventListener("click", function () { toast("需后端提供连通性测试接口"); });
+    $("saveCfg").addEventListener("click", function () {
+      var g = gcfg();
+      g.sys = $("gSys").checked; g.noise = $("gNoise").checked;
+      g.words = $("gWords").checked; g.non = $("gNon").checked;
+      g.wordList = $("gWordsTa").value.split(/[\s,，\n]+/).filter(Boolean);
+      g.prompt = $("gPrompt").value;
+      saveAiConfig();
+      toast("全局设置已保存");
+    });
+
+    /* 键盘 */
+    document.addEventListener("keydown", function (e) {
+      if (e.key === "Escape" && !$("lightbox").hidden) { $("lightbox").hidden = true; return; }
+      if (document.activeElement === $("search")) return;
+      if (e.key !== "ArrowDown" && e.key !== "ArrowUp") return;
+      if (st.view !== "chat") return;
+      var ids = st.sessions.map(function (s) { return s.id; });
+      var i = ids.indexOf(st.current);
+      var next = e.key === "ArrowDown" ? Math.min(ids.length - 1, i + 1) : Math.max(0, i - 1);
+      if (next !== i && ids[next]) { e.preventDefault(); selectSession(ids[next]); }
+    });
+
+    if ($("lbClose")) $("lbClose").addEventListener("click", function () { $("lightbox").hidden = true; });
+    if ($("lightbox")) $("lightbox").addEventListener("click", function (e) {
+      if (e.target === $("lightbox")) $("lightbox").hidden = true;
+    });
+
+    $("search").addEventListener("input", function () {
+      var c = document.getElementById("clearSearch");
+      if (c) c.hidden = !$("search").value;
+    });
+  }
+
+  function showLightbox(src) {
+    $("lbStage").innerHTML = '<img src="' + src + '" alt="">';
+    $("lightbox").hidden = false;
+  }
+
+  /* ================= 模型配置 ================= */
+  var PRESETS = {
+    deepseek: { base: "https://api.deepseek.com/v1", model: "deepseek-chat" },
+    zhipu: { base: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-plus" },
+    kimi: { base: "https://api.moonshot.cn/v1", model: "moonshot-v1-32k" },
+    openai: { base: "https://api.openai.com/v1", model: "gpt-4o-mini" },
+    ollama: { base: "http://127.0.0.1:11434/v1", model: "qwen2.5:14b" }
+  };
+  function applyPreset() {
+    var p = PRESETS[$("cfProvider").value];
+    if (!p) return;
+    $("cfBase").value = p.base;
+    $("cfModel").value = p.model;
+    $("footModel").textContent = p.model;
+  }
+  async function loadAiConfig() {
+    applyPreset();
+    if (!snapshot) return;
+    try {
+      var resp = await fetch("/api/ai/config", { cache: "no-store" });
+      if (!resp.ok) return;
+      var d = await resp.json();
+      if (!d || typeof d !== "object") return;
+      if (d.provider && PRESETS[d.provider]) {
+        $("cfProvider").value = d.provider;
+        applyPreset();
+      }
+      if (typeof d.baseUrl === "string") $("cfBase").value = d.baseUrl;
+      if (typeof d.model === "string") { $("cfModel").value = d.model; $("footModel").textContent = d.model; }
+      if (typeof d.temperature === "number") { $("cfTemp").value = d.temperature; $("cfTempV").textContent = d.temperature; }
+      if (typeof d.hasKey === "boolean" && d.hasKey) $("cfKey").placeholder = "已保存（留空则不修改）";
+    } catch (e) { /* 接口不存在则忽略 */ }
+  }
+  async function saveAiConfig() {
+    if (!snapshot) { toast("演示模式不保存到服务端"); return; }
+    var body = {
+      provider: $("cfProvider").value,
+      baseUrl: $("cfBase").value,
+      model: $("cfModel").value,
+      temperature: Number($("cfTemp").value)
+    };
+    var key = $("cfKey").value;
+    if (key) body.apiKey = key;
+    try {
+      var resp = await fetch("/api/ai/config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      if (!resp.ok) throw new Error("保存失败");
+      toast("模型配置已保存到服务端");
+    } catch (e) {
+      toast("保存失败：" + e.message);
+    }
+  }
+
+  /* ================= 定时任务（本群配置 → 任务列表） ================= */
+  function pushTasks() {
+    // 任务存到服务端，由后端调度：页面关掉也会执行
+    if (!snapshot) return;
+    return fetch("/api/tasks", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ items: st.tasks })
+    }).then(function (r) {
+      if (!r.ok) throw new Error("HTTP " + r.status);
+      return r.json();
+    }).catch(function (e) {
+      toast("任务保存失败：" + e.message);
+    });
+  }
+
+  function syncTaskFromCfg(sid) {
+    var cfg = cfgOf(sid);
+    var s = sessionById(sid);
+    if (!s) return;
+    var id = "task_" + sid;
+    var idx = st.tasks.findIndex(function (t) { return t.id === id; });
+    if (!cfg.schedOn) {
+      if (idx >= 0) st.tasks.splice(idx, 1);
+      pushTasks();
+      return;
+    }
+    var task = {
+      id: id,
+      name: s.name + " 每日整理",
+      time: cfg.schedTime,
+      range: cfg.schedRange,
+      on: true,
+      last: cfg.last || "",
+      names: [s.name],
+      sids: [sid],
+      prompt: cfg.prompt || ""
+    };
+    if (idx >= 0) st.tasks[idx] = task; else st.tasks.push(task);
+    pushTasks();
+  }
+
+  /* ================= 启动 ================= */
+  async function loadSessions() {
+    st.sessionStatus = "loading";
+    renderSessions();
+    var result;
+    try {
+      result = await fetchSessions();
+    } catch (error) {
+      st.sessionStatus = "error";
+      renderSessions();
+      return;
+    }
+    st.self = result.self || st.self;
+    st.sessions = result.sessions || [];
+    st.hidden = result.hidden || [];
+    st.sessionStatus = "ready";
+
+    $("meAvatar").style.background = colorOf(st.self.username || st.self.name || "");
+    $("meAvatar").innerHTML = "<span>" + esc(initials(st.self.name || "")) + "</span>" +
+      ((snapshot && st.self.avatar) ? '<img src="/api/avatar?u=' + encodeURIComponent(st.self.username) + '" alt="" onerror="this.remove()">' : "");
+    $("meName").textContent = st.self.name || "本地记录";
+    $("meSub").textContent = snapshot
+      ? (st.sessions.length + " 个聊天 · 本地快照")
+      : "演示模式 · " + st.sessions.length + " 个聊天";
+    renderSessions();
+
+    var initial = null;
+    try { initial = new URLSearchParams(location.hash.slice(1)).get("session"); } catch (e) {}
+    var target = sessionById(initial) || st.sessions[0];
+    if (target) selectSession(target.id);
+  }
+
+  function boot() {
+    var saved = LS.get("chatview.theme", null);
+    if (!saved) {
+      var dark = false;
+      try { dark = matchMedia("(prefers-color-scheme: dark)").matches; } catch (e) {}
+      document.documentElement.dataset.theme = dark ? "dark" : "light";
+    }
+    bind();
+    loadPersisted().then(function () {
+      loadAiConfig();
+      loadSessions();
+    }).catch(function () {
+      loadAiConfig();
+      loadSessions();
+    });
+  }
+
+  boot();
+})();

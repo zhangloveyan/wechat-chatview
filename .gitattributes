@@ -1,0 +1,2 @@
+# 统一用 LF，避免 Windows 上反复出现换行符警告
+* text=auto eol=lf

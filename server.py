@@ -1,0 +1,1244 @@
+"""Read-only localhost viewer for the incrementally synced WeChat cache.
+
+页面读的是 ``cache/``（由 ``sync.py`` 从微信源库增量同步出来的明文副本），
+所以数据是活的：源库写一页，这里两秒内就能看到。
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import hashlib
+import io
+import json
+import mimetypes
+import os
+import re
+import sqlite3
+import struct
+import threading
+import time
+import xml.etree.ElementTree as ET
+from collections import defaultdict
+from contextlib import closing
+from dataclasses import dataclass
+from pathlib import Path
+from urllib.parse import quote
+
+import zstandard
+from Crypto.Cipher import AES
+from Crypto.Util.Padding import unpad
+from fastapi import FastAPI, HTTPException, Query
+from fastapi.responses import FileResponse, HTMLResponse, JSONResponse, Response
+from fastapi.staticfiles import StaticFiles
+from starlette.middleware.trustedhost import TrustedHostMiddleware
+
+import ai
+import store
+from sync import MCP, Syncer, default_source
+
+WEB = Path(__file__).resolve().parent / "web"
+CACHE = MCP / "cache"
+SHARD_NAME = re.compile(r"(?:biz_)?message_(?:0|[1-9][0-9]*)\.db")
+MESSAGE_TABLE = re.compile(r"Msg_[0-9a-f]{32}")
+PRIVATE_HEADERS = {
+    "Cache-Control": "no-store",
+    "Referrer-Policy": "no-referrer",
+    "X-Content-Type-Options": "nosniff",
+}
+ZSTD_MAGIC = bytes.fromhex("28b52ffd")
+XML_REF = re.compile(r"&#(x[0-9a-fA-F]+|[0-9]+);")
+XML_DECL = re.compile(r"<\?xml\s[^?]*\?>")
+HEX32 = re.compile(r"[0-9a-f]{32}")
+MESSAGE_COLUMNS = {"local_id", "sort_seq", "create_time", "local_type", "real_sender_id", "message_content"}
+BASE_LABELS = {3: "图片", 34: "语音", 42: "名片", 43: "视频", 47: "表情", 48: "位置", 50: "通话"}
+APP_LABELS = {
+    4: "链接", 5: "链接", 6: "文件", 8: "表情", 19: "聊天记录", 24: "笔记",
+    33: "小程序", 51: "视频号", 53: "接龙", 57: "引用回复", 62: "拍一拍",
+    2000: "转账", 2001: "红包",
+}
+
+V2_MAGIC = bytes.fromhex("070856320807")
+V1_MAGIC = b"\x07\x08V1\x08\x07"
+IMAGE_MAGICS = (("jpg", b"\xff\xd8\xff\xe0"), ("png", b"\x89PNG"), ("wxgf", b"wxgf"))
+IMAGE_MIME = {"jpg": "image/jpeg", "png": "image/png", "wxgf": "image/heic", "gif": "image/gif",
+              "bmp": "image/bmp", "bmff": "image/avif"}
+
+
+class SnapshotError(RuntimeError):
+    pass
+
+
+# ---------------------------------------------------------------- 文本与 XML
+def unpack_text(value) -> str:
+    if isinstance(value, str):
+        return value
+    if not isinstance(value, bytes):
+        return ""
+    try:
+        if value.startswith(ZSTD_MAGIC):
+            with zstandard.ZstdDecompressor().stream_reader(io.BytesIO(value)) as stream:
+                value = stream.read()
+        return value.decode("utf-8")
+    except (UnicodeError, zstandard.ZstdError):
+        return ""
+
+
+def strip_sender_prefix(text: str, session: str, sender: str | None, account: str) -> str:
+    """群聊里他人消息会带 `wxid:\\r\\n` 前缀；实测也有 `wxid: ` 单空格的写法。"""
+    if not (text and session.endswith("@chatroom") and sender and sender != account):
+        return text
+    for suffix in (":\r\n", ":\n", ": "):
+        prefix = sender + suffix
+        if text.startswith(prefix):
+            return text[len(prefix):]
+    return text
+
+
+def xml_root(text: str):
+    text = (text or "").strip("\x00 \t\r\n")
+    if not text:
+        return None
+    if not text.startswith("<"):
+        cut = text.find("<")
+        if cut < 0:
+            return None
+        text = text[cut:]
+    try:
+        return ET.fromstring(text)
+    except ET.ParseError:
+        def legal_ref(match):
+            token = match[1]
+            if len(token) > 10:
+                return "\ufffd"
+            n = int(token[1:], 16) if token.startswith("x") else int(token)
+            valid = n in (9, 10, 13) or 32 <= n <= 0xD7FF or 0xE000 <= n <= 0xFFFD or 0x10000 <= n <= 0x10FFFF
+            return match[0] if valid else "\ufffd"
+
+        repaired = XML_REF.sub(legal_ref, XML_DECL.sub("", text))
+        if repaired != text:
+            try:
+                return ET.fromstring(repaired)
+            except ET.ParseError:
+                pass
+        return None
+
+
+def system_text(text: str) -> str:
+    if not (text or "").lstrip().startswith("<"):
+        return text or "[系统消息]"
+    root = xml_root(text)
+    if root is None:
+        return "[系统消息]"
+    reason = root.findtext("revokemsg/replacemsg") or root.findtext("replacemsg")
+    return reason or "[系统消息]"
+
+
+def quoted_text(refer) -> str:
+    text = refer.findtext("content") or ""
+    author = refer.findtext("chatusr")
+    if author and text.startswith(author + ":"):
+        candidate = text[len(author) + 1:].lstrip()
+        if candidate.startswith(("<?xml", "<msg", "<appmsg")):
+            text = candidate
+    if text.lstrip().startswith(("<?xml", "<msg", "<appmsg")):
+        root = xml_root(text)
+        if root is None:
+            return "[引用消息]"
+        appmsg = root if root.tag == "appmsg" else root.find("appmsg")
+        if appmsg is not None:
+            return appmsg.findtext("title") or "[引用卡片]"
+        for tag, label in (("img", "图片"), ("emoji", "表情"), ("videomsg", "视频"), ("voicemsg", "语音")):
+            if root.tag == tag or root.find(tag) is not None:
+                return f"[{label}]"
+        return "[引用消息]"
+    return text
+
+
+def _attr(node, name, default=""):
+    if node is None:
+        return default
+    return node.get(name) or default
+
+
+def _int(node, name, default=0):
+    try:
+        return int(_attr(node, name, "") or default)
+    except (TypeError, ValueError):
+        return default
+
+
+def message_body(local_type: int, text: str) -> dict:
+    """把一条消息解析成前端可直接渲染的结构；拿不到的都退化成文字。"""
+    base = (local_type or 0) & 0xFFFFFFFF
+    subtype = (local_type or 0) >> 32
+
+    if base == 1:
+        return {"kind": "text", "text": text or "[文本不可读]"}
+    if base in (10000, 10002):
+        return {"kind": "system", "text": system_text(text)}
+    if base == 3:
+        root = xml_root(text)
+        img = None if root is None else (root if root.tag == "img" else root.find("img"))
+        md5 = _attr(img, "md5")
+        if not HEX32.fullmatch(md5 or ""):
+            return {"kind": "system", "text": "[图片]"}
+        return {"kind": "image", "text": "[图片]", "media": {
+            "md5": md5,
+            "w": _int(img, "cdnthumbwidth") or 200,
+            "h": _int(img, "cdnthumbheight") or 150,
+            "size": _int(img, "length") or _int(img, "hevc_mid_size"),
+        }}
+    if base == 34:
+        root = xml_root(text)
+        voice = None if root is None else (root if root.tag == "voicemsg" else root.find("voicemsg"))
+        ms = _int(voice, "voicelength") or _int(voice, "length")
+        return {"kind": "voice", "text": "[语音]", "media": {"duration": max(1, round(ms / 1000)) if ms else 0}}
+    if base == 43:
+        root = xml_root(text)
+        video = None if root is None else (root if root.tag == "videomsg" else root.find("videomsg"))
+        md5 = _attr(video, "md5")
+        return {"kind": "video", "text": "[视频]", "media": {
+            "md5": md5 if HEX32.fullmatch(md5 or "") else "",
+            "duration": _int(video, "playlength"),
+            "w": _int(video, "cdnthumbwidth") or 220,
+            "h": _int(video, "cdnthumbheight") or 150,
+            "size": _int(video, "length"),
+        }}
+    if base == 47:
+        root = xml_root(text)
+        emoji = None if root is None else (root if root.tag == "emoji" else root.find("emoji"))
+        md5 = _attr(emoji, "md5")
+        return {"kind": "emoticon", "text": "[表情]", "media": {
+            "md5": md5 if HEX32.fullmatch(md5 or "") else "",
+            "size": _int(emoji, "len"),
+        }}
+    if base == 48:
+        root = xml_root(text)
+        loc = None if root is None else (root if root.tag == "location" else root.find("location"))
+        label = _attr(loc, "label") or _attr(loc, "poiname")
+        return {"kind": "location", "text": label or "[位置]", "media": {
+            "x": _attr(loc, "x"), "y": _attr(loc, "y"), "label": label,
+            "poi": _attr(loc, "poiname"), "city": _attr(loc, "cityname"),
+        }}
+    if base == 42:
+        root = xml_root(text)
+        card = None if root is None else (root if root.tag == "msg" else root.find("msg"))
+        name = _attr(card, "nickname") or _attr(card, "displayname")
+        return {"kind": "card", "text": name or "[名片]", "media": {
+            "nickname": name, "username": _attr(card, "username"),
+            "avatar": _attr(card, "smallheadimgurl"),
+        }}
+    if base == 50:
+        return {"kind": "call", "text": text or "[通话]"}
+    if base != 49:
+        return {"kind": "text", "text": f"[{BASE_LABELS.get(base, '未识别消息')}]"}
+
+    # ---------------- appmsg ----------------
+    root = xml_root(text)
+    appmsg = None if root is None else (root if root.tag == "appmsg" else root.find("appmsg"))
+    title = (appmsg.findtext("title") or "").strip() if appmsg is not None else ""
+    if subtype == 57 and appmsg is not None:
+        refer = appmsg.find("refermsg")
+        if refer is not None:
+            return {"kind": "quote", "text": title or "[引用回复]",
+                    "quote": {"author": refer.findtext("displayname") or "", "text": quoted_text(refer)}}
+    if appmsg is None:
+        return {"kind": "text", "text": f"[{APP_LABELS.get(subtype, '卡片')}] {title}".rstrip()}
+
+    if subtype in (4, 5):
+        thumb = (appmsg.findtext("thumburl") or "").strip()
+        return {"kind": "link", "text": f"[链接] {title}".strip(), "media": {
+            "title": title, "desc": (appmsg.findtext("des") or "").strip(),
+            "url": (appmsg.findtext("url") or "").strip(),
+            "source": (appmsg.findtext("sourcedisplayname") or "").strip(),
+            "thumb": thumb,
+        }}
+    if subtype == 6:
+        attach = appmsg.find("appattach")
+        size = _int(attach.find("totallen") if attach is not None else None, "totallen")
+        ext = _attr(attach.find("fileext") if attach is not None else None, "fileext")
+        ext = (attach.findtext("fileext") if attach is not None else "") or ext
+        total = 0
+        if attach is not None:
+            try:
+                total = int(attach.findtext("totallen") or 0)
+            except ValueError:
+                total = 0
+        return {"kind": "file", "text": f"[文件] {title}".strip(), "media": {
+            "filename": title, "size": total or size, "ext": (ext or Path(title).suffix.lstrip(".")).lower(),
+            "month": None,
+        }}
+    if subtype == 8:
+        attach = appmsg.find("appattach")
+        md5 = ""
+        if attach is not None:
+            md5 = (attach.findtext("emoticonmd5") or "").strip()
+            if not HEX32.fullmatch(md5 or ""):
+                aid = attach.findtext("attachid") or ""
+                tail = aid.rsplit(":", 1)[-1].strip()
+                md5 = tail if HEX32.fullmatch(tail or "") else ""
+        return {"kind": "emoticon", "text": "[表情]", "media": {"md5": md5, "size": 0}}
+    if subtype == 19:
+        record = appmsg.find("recorditem")
+        count = 0
+        if record is not None and record.text:
+            inner = xml_root(record.text.lstrip("\ufeff").strip())
+            if inner is not None:
+                node = inner.find("datalist")
+                if node is not None:
+                    try:
+                        count = int(node.get("count") or 0)
+                    except ValueError:
+                        count = 0
+        return {"kind": "chathistory", "text": f"[聊天记录] {title}".strip(),
+                "media": {"title": title, "count": count,
+                          "preview": (appmsg.findtext("des") or "").strip()[:200]}}
+    if subtype == 33:
+        info = appmsg.find("weappinfo")
+        return {"kind": "miniprogram", "text": f"[小程序] {title}".strip(), "media": {
+            "title": title, "app": (appmsg.findtext("sourcedisplayname") or "").strip()
+            or _attr(info, "appname") or "小程序",
+            "url": (appmsg.findtext("url") or "").strip(),
+            "icon": _attr(info, "weappiconurl"),
+        }}
+    if subtype == 51:
+        return {"kind": "channels", "text": f"[视频号] {title}".strip(), "media": {
+            "title": title, "desc": (appmsg.findtext("des") or "").strip(),
+            "thumb": (appmsg.findtext("thumburl") or "").strip(),
+        }}
+    if subtype == 24:
+        return {"kind": "note", "text": f"[笔记] {title}".strip(), "media": {"title": title}}
+    if subtype == 53:
+        return {"kind": "solitaire", "text": f"[接龙] {title}".strip(), "media": {"title": title}}
+    if subtype in (2000, 2001):
+        label = "转账" if subtype == 2000 else "红包"
+        return {"kind": "pay", "text": f"[{label}] {title}".strip() if title else f"[{label}]",
+                "media": {"pay": label, "title": title}}
+    if subtype == 62:
+        return {"kind": "system", "text": f"[拍一拍] {title}".rstrip() if title else "[拍一拍]"}
+    return {"kind": "text", "text": f"[{APP_LABELS.get(subtype, '卡片')}] {title}".rstrip()}
+
+
+# ---------------------------------------------------------------- 图片解密
+class ImageDecoder:
+    """V2 / V1 / 纯 XOR / 明文 四种 .dat，统一解出图片字节。"""
+
+    def __init__(self, aes_key: str):
+        self.ecb = AES.new(aes_key.encode("ascii")[:16], AES.MODE_ECB)
+
+    def decode(self, data: bytes, xor_hint: int | None = None) -> tuple[str, bytes]:
+        if data[:6] == V2_MAGIC:
+            kind, blob = self._v2(data)
+        elif data[:7] == V1_MAGIC:
+            kind, blob = self._v1(data)
+        else:
+            kind, blob = self._legacy(data, xor_hint)
+        if blob[:4] == b"wxgf":
+            return "wxgf", blob
+        return kind, blob
+
+    @staticmethod
+    def _guess(blob: bytes) -> str:
+        for name, magic in IMAGE_MAGICS:
+            if blob.startswith(magic[:4]):
+                return name
+        if blob[:2] == b"BM":
+            return "bmp"
+        if blob[4:8] == b"ftyp":
+            return "bmff"
+        if blob[:6] in (b"GIF87a", b"GIF89a"):
+            return "gif"
+        return "bin"
+
+    def _v2(self, data: bytes) -> tuple[str, bytes]:
+        n, x = struct.unpack_from("<II", data, 6)
+        end = 15 + 16 * (n // 16 + 1)
+        head = unpad(self.ecb.decrypt(data[15:end]), 16)
+        cut = len(data) - x
+        tail = bytes(b ^ 0x52 for b in data[cut:]) if x else b""
+        return self._guess(head), head + data[end:cut] + tail
+
+    def _v1(self, data: bytes) -> tuple[str, bytes]:
+        key = b"cfcd208495d565ef"
+        n, x = struct.unpack_from("<II", data, 7)
+        end = 11 + 16 * (n // 16 + 1)
+        cipher = AES.new(key, AES.MODE_ECB)
+        head = unpad(cipher.decrypt(data[11:end]), 16)
+        cut = len(data) - x
+        tail = bytes(b ^ 0x52 for b in data[cut:]) if x else b""
+        return self._guess(head), head + data[end:cut] + tail
+
+    def _legacy(self, data: bytes, hint: int | None) -> tuple[str, bytes]:
+        if data[:3] == b"\xff\xd8\xff" or data[:4] == b"\x89PNG" or data[:4] == b"wxgf":
+            return self._guess(data), data
+        keys = [hint] if hint is not None else []
+        keys += [0x52]
+        for key in keys:
+            if key is None:
+                continue
+            head = bytes(b ^ key for b in data[:4])
+            for name, magic in IMAGE_MAGICS:
+                if head.startswith(magic[:4]):
+                    return name, bytes(b ^ key for b in data)
+        return "bin", data
+
+
+# ---------------------------------------------------------------- 数据模型
+@dataclass
+class Shard:
+    name: str
+    path: Path
+    tables: set[str]
+    senders: dict[int, str]
+
+
+@dataclass(frozen=True)
+class Position:
+    sort_seq: int | None
+    shard: str
+    local_id: int
+
+    def order(self):
+        return (self.sort_seq is not None, self.sort_seq or 0, self.shard, self.local_id)
+
+    def encode(self, session: str) -> str:
+        value = json.dumps([1, session, self.sort_seq, self.shard, self.local_id], separators=(",", ":"))
+        return base64.urlsafe_b64encode(value.encode()).rstrip(b"=").decode("ascii")
+
+    @classmethod
+    def decode(cls, token: str, session: str, shards: set[str]) -> "Position":
+        try:
+            if not re.fullmatch(r"[A-Za-z0-9_-]+", token):
+                raise ValueError
+            raw = base64.b64decode(token + "=" * (-len(token) % 4), altchars=b"-_", validate=True)
+            version, sid, sort_seq, shard, local_id = json.loads(raw)
+            i64 = lambda v: type(v) is int and -(1 << 63) <= v < (1 << 63)  # noqa: E731
+            if (type(version) is not int or version != 1 or sid != session
+                    or not isinstance(shard, str) or shard not in shards
+                    or (sort_seq is not None and not i64(sort_seq)) or not i64(local_id)):
+                raise ValueError
+        except (ValueError, TypeError, RecursionError, binascii.Error):
+            raise HTTPException(400, "分页游标无效，请重新打开会话") from None
+        return cls(sort_seq, shard, local_id)
+
+    def before_sql(self, shard: str) -> tuple[str, tuple]:
+        if self.sort_seq is None:
+            if shard > self.shard:
+                return " WHERE 0", ()
+            if shard == self.shard:
+                return " WHERE sort_seq IS NULL AND local_id < ?", (self.local_id,)
+            return " WHERE sort_seq IS NULL", ()
+        if shard == self.shard:
+            return (" WHERE sort_seq IS NULL OR sort_seq < ? OR (sort_seq = ? AND local_id < ?)",
+                    (self.sort_seq, self.sort_seq, self.local_id))
+        cmp = "<=" if shard < self.shard else "<"
+        return f" WHERE sort_seq IS NULL OR sort_seq {cmp} ?", (self.sort_seq,)
+
+
+def table_for(username: str) -> str:
+    return "Msg_" + hashlib.md5(username.encode("utf-8"), usedforsecurity=False).hexdigest()
+
+
+def read_varint(buf: bytes, i: int) -> tuple[int, int]:
+    shift = value = 0
+    while i < len(buf):
+        byte = buf[i]
+        i += 1
+        value |= (byte & 0x7F) << shift
+        if not byte & 0x80:
+            break
+        shift += 7
+    return value, i
+
+
+def parse_room_aliases(blob: bytes) -> dict[str, str]:
+    """chat_room.ext_buffer 的 protobuf：重复 {1: wxid, 2: 群昵称, 3: varint}。"""
+    out: dict[str, str] = {}
+    if not blob:
+        return out
+    i = 0
+    while i < len(blob):
+        tag, i = read_varint(blob, i)
+        field, wire = tag >> 3, tag & 7
+        if wire == 2:
+            size, i = read_varint(blob, i)
+            chunk, i = blob[i:i + size], i + size
+            if field == 1:
+                j = 0
+                user = name = ""
+                while j < len(chunk):
+                    sub, j = read_varint(chunk, j)
+                    f, w = sub >> 3, sub & 7
+                    if w == 2:
+                        n, j = read_varint(chunk, j)
+                        val = chunk[j:j + n].decode("utf-8", "ignore")
+                        j += n
+                        if f == 1:
+                            user = val
+                        elif f == 2:
+                            name = val
+                    elif w == 0:
+                        _, j = read_varint(chunk, j)
+                    else:
+                        break
+                if user and name:
+                    out[user] = name
+        elif wire == 0:
+            _, i = read_varint(blob, i)
+        else:
+            break
+    return out
+
+
+class Viewer:
+    """一次 reload 重建一份不可变快照，请求只读。
+
+    所有读缓存的 SQL 都必须持有 `syncer.lock`：缓存文件是被逐页改写的，
+    不持锁就会读到"半个事务"（两页提交只落了第一页）。`immutable=1` 不能去掉——
+    实测 `mode=ro` 会在缓存目录里自己创建 `-wal`/`-shm` 并开始读它们，
+    等于凭空多出一层 WAL；`immutable=1` 才是真正的纯读。
+    """
+
+    def __init__(self, cache: Path, source: Path, keys: dict, logger=print, lock=None):
+        self.cache = Path(cache)
+        self.source = Path(source)
+        self.keys = keys
+        self.log = logger
+        # None 时退化成空锁：单独跑 Viewer（如测试、脚本）不需要外部同步器
+        self.lock = lock if lock is not None else threading.RLock()
+        self.att = self.source.parent / "msg"
+        self.decode = ImageDecoder(keys.get("image_aes_key", ""))
+        self.ready = False
+        self.error = ""
+        self.synced_at = 0.0
+        self.sessions: dict[str, dict] = {}
+        self.session_tables: dict[str, str] = {}
+        self.shards: dict[str, list[Shard]] = defaultdict(list)
+        self.account = ""
+        self.self_name = ""
+        self.names: dict[str, str] = {}
+        self.member_names: dict[tuple[str, str], str] = {}
+        self.member_count: dict[str, int] = {}
+        self.images: dict[str, list[tuple[str, str, str]]] = {}
+        self.videos: dict[str, str] = {}
+        self._sig: dict[str, tuple] = {}
+        self._contact_sig: tuple = ()
+        self._hardlink_sig: tuple = ()
+        self._image_mtime: dict[str, float] = {}
+        self.avatar_users: set[str] = set()
+        self._avatar_sig: tuple = ()
+
+    # ---------- 快照重建 ----------
+    def reload(self) -> None:
+        """整段持锁：请求线程读到的要么是旧快照、要么是新快照，不会看到中间态。
+
+        原来是先 `self.shards = tables` 再清空 `session_tables` 重建，中间有个窗口
+        里 session_tables 是空的，同一个会话会查成 0 条（"假空会话"），实测 2 → 0 → 2。
+        实测 reload 耗时 51~281ms，占 2s 周期的 2.5%，串行化代价可接受。
+        """
+        with self.lock:
+            self._reload()
+
+    def _reload(self) -> None:
+        shards = self._load_shards()
+        tables: dict[str, list[Shard]] = defaultdict(list)
+        source_names: dict[str, str] = {}
+        accounts: set[str] = set()
+        for shard in shards:
+            accounts.update(shard.senders.values())
+            for table in shard.tables:
+                tables[table].append(shard)
+            for username in shard.senders.values():
+                table = table_for(username)
+                if table in shard.tables:
+                    source_names[table] = username
+        if not tables:
+            raise SnapshotError("缓存目录没有发现消息表，请先运行 sync.py")
+
+        self._load_contacts()
+        self.account = self._account()
+        self.self_name = self.names.get(self.account, "我")
+        self._load_sessions()
+        self._load_media_index()
+        self._load_avatars()
+
+        # 先把新快照在局部建完，最后一次性发布，避免"shards 已换、session_tables 还空"的窗口
+        new_session_tables: dict[str, str] = {}
+        for session, item in self.sessions.items():
+            table = table_for(session)
+            if table in tables:
+                new_session_tables[session] = table
+                item["_table"] = table
+        represented = set(new_session_tables.values())
+        for table in tables.keys() - represented:
+            username = source_names.get(table, "chat_" + table[4:])
+            latest, _ = self._rows_for(table, None, 1, shards=tables)
+            seq, text = 0, ""
+            if latest:
+                position, row, shard = latest[0]
+                got = self._message_item(username, table, position, row, shard)
+                seq, text = got["seq"], got.get("text", "")
+            item = self._session_item(username, None, 0, seq, text, 0, "", 0)
+            item["_table"] = table
+            self.sessions[username] = item
+            new_session_tables[username] = table
+        self.shards = tables
+        self.session_tables = new_session_tables
+        self.ready = True
+        self.synced_at = time.time()
+
+    def _load_shards(self) -> list[Shard]:
+        out: list[Shard] = []
+        for path in sorted((self.cache / "message").glob("*.db")):
+            if not SHARD_NAME.fullmatch(path.name):
+                continue
+            sig = (path.stat().st_mtime_ns, path.stat().st_size)
+            cached = self._sig.get(path.name)
+            if cached and cached[0] == sig:
+                out.append(cached[1])
+                continue
+            with closing(sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)) as db:
+                db.row_factory = sqlite3.Row
+                with self.lock:
+                    tables = {name for (name,) in db.execute(
+                        "SELECT name FROM sqlite_schema WHERE type='table' AND name GLOB 'Msg_*'")
+                        if MESSAGE_TABLE.fullmatch(name)}
+                    senders = {row[0]: row[1] for row in db.execute("SELECT rowid,user_name FROM Name2Id") if row[1]} \
+                        if tables else {}
+            shard = Shard(path.name, path, tables, senders)
+            self._sig[path.name] = (sig, shard)
+            out.append(shard)
+        return out
+
+    def _account(self) -> str:
+        """账号目录名 `wxid_xxx_cd05` 里就带着 wxid，不用猜。"""
+        match = re.search(r"(wxid_[A-Za-z0-9_-]+)_[0-9a-f]{4}", str(self.source))
+        if match:
+            return match.group(1)
+        saved = self.keys.get("_account")
+        if saved:
+            return saved
+        raise SnapshotError("无法确认本机账号，请在 keys.json 里补 _account")
+
+    def _load_contacts(self) -> None:
+        path = self.cache / "contact" / "contact.db"
+        if not path.exists():
+            return
+        sig = (path.stat().st_mtime_ns, path.stat().st_size)
+        if sig == self._contact_sig:
+            return
+        self._contact_sig = sig
+        names: dict[str, str] = {}
+        ids: dict[int, str] = {}
+        rooms: dict[int, tuple[str, bytes]] = {}
+        member: dict[str, int] = defaultdict(int)
+        aliases: dict[tuple[str, str], str] = {}
+        with closing(sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)) as db:
+            with self.lock:
+                for cid, username, remark, nick in db.execute(
+                        "SELECT id,username,remark,nick_name FROM contact"):
+                    if not username:
+                        continue
+                    ids[cid] = username
+                    label = (remark or nick or "").strip()
+                    if label:
+                        names[username] = label
+                for rid, username, blob in db.execute("SELECT id,username,ext_buffer FROM chat_room"):
+                    if username:
+                        rooms[rid] = (username, blob)
+                for room_id, member_id in db.execute("SELECT room_id,member_id FROM chatroom_member"):
+                    room = rooms.get(room_id)
+                    if room:
+                        member[room[0]] += 1
+                for username, blob in ((name, blob) for name, blob in rooms.values()):
+                    for user, alias in parse_room_aliases(blob).items():
+                        if alias:
+                            aliases[(username, user)] = alias
+        self.names = names
+        self.member_count = dict(member)
+        self.member_names = {k: v for k, v in aliases.items() if v}
+
+    def _load_sessions(self) -> None:
+        path = self.cache / "session" / "session.db"
+        sessions: dict[str, dict] = {}
+        if path.exists():
+            with closing(sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)) as db:
+                db.row_factory = sqlite3.Row
+                with self.lock:
+                    for row in db.execute(
+                            "SELECT username,unread_count,summary,draft,last_timestamp,sort_timestamp,"
+                            "last_sender_display_name,last_msg_type,last_msg_sub_type FROM SessionTable"):
+                        if not row["username"]:
+                            continue
+                        sessions[row["username"]] = self._session_item(
+                            row["username"], row["summary"], row["unread_count"] or 0,
+                            (row["last_timestamp"] or 0) * 1000,
+                            row["summary"] or "", row["sort_timestamp"] or 0,
+                            row["draft"] or "", row["last_sender_display_name"] or "")
+        self.sessions = sessions
+
+    def _session_item(self, username, summary, unread, last_ms, last_text, sort_ts, draft, sender):
+        kind = ("self" if username == self.account else "room" if username.endswith("@chatroom")
+                else "official" if username.startswith(("gh_", "brandsessionholder")) else "c2c")
+        name = self.names.get(username) or ""
+        if not name:
+            if username.endswith("@chatroom"):
+                name = "群聊 " + username.split("@")[0][-6:]
+            elif username in ("brandsessionholder",):
+                name = "公众号消息"
+            else:
+                name = username
+        preview = last_text or summary or ""
+        if kind == "room" and sender and not preview.startswith(sender + ": "):
+            preview = f"{sender}: {preview}" if preview else sender
+        if draft:
+            preview = "[草稿] " + draft
+        return {
+            "id": username, "name": name, "type": kind,
+            "members": self.member_count.get(username, 0),
+            "pinned": bool(sort_ts and last_ms and sort_ts * 1000 - last_ms > 60_000),
+            "muted": False, "unread": unread, "lastTime": last_ms,
+            "lastText": preview, "draft": draft, "hasAvatar": username in self.avatar_users,
+            "_table": None,
+            "_sort": (sort_ts or 0) if sort_ts else (last_ms // 1000 if last_ms else 0),
+        }
+
+    def session_list(self) -> list[dict]:
+        items = sorted(self.sessions.values(), key=lambda q: (-q["_sort"], q["id"]))
+        return [{k: v for k, v in item.items() if not k.startswith("_")} for item in items]
+
+    # ---------- 媒体索引 ----------
+    def _load_media_index(self) -> None:
+        path = self.cache / "hardlink" / "hardlink.db"
+        if not path.exists():
+            return
+        sig = (path.stat().st_mtime_ns, path.stat().st_size)
+        if sig == self._hardlink_sig:
+            return
+        self._hardlink_sig = sig
+        images: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
+        videos: dict[str, str] = {}
+        with closing(sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)) as db:
+            with self.lock:
+                months = {rowid: name for rowid, name in db.execute("SELECT rowid,username FROM dir2id")}
+                for md5, fname, d1, d2 in db.execute(
+                        "SELECT md5,file_name,dir1,dir2 FROM image_hardlink_info_v4 WHERE md5 IS NOT NULL"):
+                    chat, month = months.get(d1), months.get(d2)
+                    if md5 and fname and chat and month:
+                        images[md5].append((chat, month, fname))
+                for md5, fname in db.execute("SELECT md5,file_name FROM video_hardlink_info_v4 WHERE md5 IS NOT NULL"):
+                    if md5 and fname:
+                        videos[md5] = fname
+        self.images, self.videos = dict(images), videos
+
+    def _load_avatars(self) -> None:
+        path = self.cache / "head_image" / "head_image.db"
+        if not path.exists():
+            return
+        sig = (path.stat().st_mtime_ns, path.stat().st_size)
+        if sig == self._avatar_sig:
+            return
+        self._avatar_sig = sig
+        with closing(sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)) as db:
+            with self.lock:
+                self.avatar_users = {u for (u,) in db.execute("SELECT username FROM head_image") if u}
+
+    # ---------- 消息 ----------
+    def _rows_for(self, table: str, before: Position | None, limit: int, shards=None):
+        rows = []
+        total = 0
+        # 整段持锁：一次读就是一个事务边界，不能读到"两页提交只落了第一页"的中间态；
+        # 也不能让分片之间落在不同的同步点上（会串出重复或缺口）。
+        # reload 期间 self.shards 还是旧快照，所以要能显式传入新分片表。
+        with self.lock:
+            for shard in (self.shards if shards is None else shards).get(table, ()):
+                clause, params = before.before_sql(shard.name) if before else ("", ())
+                with closing(sqlite3.connect(f"file:{shard.path}?mode=ro&immutable=1", uri=True)) as db:
+                    db.row_factory = sqlite3.Row
+                    total += db.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
+                    sql = (f'SELECT local_id,sort_seq,create_time,local_type,real_sender_id,message_content '
+                           f'FROM "{table}"{clause} ORDER BY sort_seq DESC, local_id DESC LIMIT ?')
+                    rows.extend((Position(row["sort_seq"], shard.name, row["local_id"]), row, shard)
+                                for row in db.execute(sql, (*params, limit)))
+        rows.sort(key=lambda item: item[0].order(), reverse=True)
+        return rows[:limit], total
+
+    def _sender_name(self, session: str, username: str | None) -> str:
+        if not username:
+            return "未知发送者"
+        return (self.member_names.get((session, username))
+                or self.names.get(username) or username)
+
+    def _message_item(self, session, table, pos, row, shard):
+        sender = shard.senders.get(row["real_sender_id"])
+        raw = unpack_text(row["message_content"])
+        text = strip_sender_prefix(raw, session, sender, self.account)
+        seq = pos.sort_seq if pos.sort_seq is not None else (row["create_time"] or 0) * 1000
+        return {
+            "id": f"{table[4:]}:{shard.name}:{pos.local_id}",
+            "seq": seq,
+            "isSelf": sender == self.account,
+            "sender": {"username": sender, "name": self._sender_name(session, sender),
+                       "avatar": bool(sender and sender in self.avatar_users)},
+            **message_body(row["local_type"], text),
+        }
+
+    def messages(self, session: str, token: str | None, limit: int) -> dict:
+        table = self.session_tables.get(session)
+        if table is None:
+            if session in self.sessions:
+                # 从未收发过消息（或全被删）的会话：给个空页，不要报错
+                return {"items": [], "hasMore": False, "total": 0, "nextBefore": None}
+            raise HTTPException(404, "会话不存在")
+        names = {shard.name for shard in self.shards.get(table, ())}
+        before = Position.decode(token, session, names) if token else None
+        rows, total = self._rows_for(table, before, limit + 1)
+        has_more = len(rows) > limit
+        rows = rows[:limit]
+        return {
+            "items": [self._message_item(session, table, pos, row, shard) for pos, row, shard in reversed(rows)],
+            "hasMore": has_more, "total": total,
+            "nextBefore": rows[-1][0].encode(session) if has_more else None,
+        }
+
+    def unread(self, session: str) -> dict:
+        """未读消息：全量返回，不截断。
+
+        为什么不做"精确未读起点"：session.db 里确实有
+        `unread_first_pat_msg_sort_seq`，但实测 83 个有未读的会话里多数是 0
+        （微信自己没记录起点），只有 unread_count 这个数字可信。
+        与其做两套逻辑、还得让前端区分精确/近似，不如统一取最后 N 条——
+        对"总结一下最近没看的"这个用途，结果是一样的。
+
+        为什么不设上限：实测最坏情况（922 条未读的群）全量取也只要
+        52ms / 255KB。硬截断只会让用户看到残缺数据，而收益为零。
+        """
+        table = self.session_tables.get(session)
+        if table is None:
+            if session in self.sessions:
+                return {"items": [], "count": 0}
+            raise HTTPException(404, "会话不存在")
+        count = int(self.sessions.get(session, {}).get("unread") or 0)
+        if count <= 0:
+            return {"items": [], "count": 0}
+        rows, _ = self._rows_for(table, None, count)
+        return {
+            "items": [self._message_item(session, table, pos, row, shard)
+                      for pos, row, shard in reversed(rows)],
+            "count": count,
+        }
+
+    # ---------- 媒体读取 ----------
+    def image_paths(self, md5: str) -> list[Path]:
+        return [self.att / "attach" / chat / month / "Img" / fname
+                for chat, month, fname in self.images.get(md5, ())]
+
+    def image_bytes(self, md5: str, thumb: bool) -> tuple[str, bytes] | None:
+        for path in self.image_paths(md5):
+            target = path
+            if thumb:
+                alt = path.with_name(path.stem + "_t" + path.suffix)
+                if alt.exists():
+                    target = alt
+            try:
+                data = target.read_bytes()
+            except OSError:
+                continue
+            kind, blob = self.decode.decode(data)
+            if kind == "bin":
+                continue
+            mime = IMAGE_MIME.get(kind, "application/octet-stream")
+            return mime, blob
+        return None
+
+    def avatar(self, username: str) -> bytes | None:
+        path = self.cache / "head_image" / "head_image.db"
+        if not path.exists():
+            return None
+        with closing(sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)) as db:
+            with self.lock:
+                row = db.execute("SELECT image_buffer FROM head_image WHERE username=?", (username,)).fetchone()
+        return row[0] if row and row[0] else None
+
+    def video_file(self, md5: str) -> Path | None:
+        fname = self.videos.get(md5)
+        if not fname:
+            return None
+        return self._find_under("video", fname)
+
+    def video_cover(self, md5: str) -> Path | None:
+        fname = self.videos.get(md5)
+        if not fname:
+            return None
+        for suffix in ("_thumb.jpg", ".jpg"):
+            got = self._find_under("video", Path(fname).stem + suffix)
+            if got:
+                return got
+        return None
+
+    def file_path(self, name: str, size: int = 0) -> Path | None:
+        """文件消息的 XML 里没有 md5，只能按文件名 + 大小在 msg/file 下找。"""
+        root = self.att / "file"
+        if not root.exists() or not name or "/" in name or "\\" in name or name in (".", ".."):
+            return None
+        hits = list(root.glob("*/" + name))
+        if not hits:
+            return None
+        if size:
+            exact = [p for p in hits if p.stat().st_size == size]
+            if exact:
+                return max(exact, key=lambda p: p.stat().st_mtime)
+        return max(hits, key=lambda p: p.stat().st_mtime)
+
+    def _find_under(self, kind: str, name: str) -> Path | None:
+        root = self.att / kind
+        if not root.exists() or not name or "/" in name or "\\" in name:
+            return None
+        direct = list(root.glob("*/" + name))
+        return direct[0] if direct else None
+
+    # ---------- 给定时任务用 ----------
+    def range_messages(self, session: str, start_ms: int, end_ms: int,
+                       limit: int = 2000) -> list[dict]:
+        """取某会话在时间窗内的消息（升序），给定时任务拼 prompt 用。
+
+        直接走 SQL 的 create_time 过滤，不靠分页翻——翻页要几十次往返，
+        而这里一次查询就够（时间窗天然有界）。
+        """
+        table = self.session_tables.get(session)
+        if table is None:
+            return []
+        out: list[dict] = []
+        with self.lock:
+            for shard in self.shards.get(table, ()):
+                with closing(sqlite3.connect(f"file:{shard.path}?mode=ro&immutable=1", uri=True)) as db:
+                    db.row_factory = sqlite3.Row
+                    sql = (f'SELECT local_id,sort_seq,create_time,local_type,real_sender_id,message_content '
+                           f'FROM "{table}" WHERE create_time>=? AND create_time<=? '
+                           f'ORDER BY sort_seq ASC, local_id ASC LIMIT ?')
+                    for row in db.execute(sql, (start_ms // 1000, end_ms // 1000, limit)):
+                        pos = Position(row["sort_seq"], shard.name, row["local_id"])
+                        out.append(self._message_item(session, table, pos, row, shard))
+        out.sort(key=lambda m: m.get("seq", 0))
+        return out
+
+
+def build_prompt(session_name: str, items: list[dict], template: str) -> str:
+    """和前端 buildPromptText() 保持同一种格式，这样两边的总结风格一致。
+
+    前端格式：`[2026/11/24 15:00:00] 谁：内容` + 分隔线 + 提示词
+    """
+    lines = []
+    for m in items:
+        ts = m.get("seq") or 0
+        when = time.strftime("%Y/%m/%d %H:%M:%S", time.localtime(ts / 1000)) if ts else ""
+        who = "我" if m.get("isSelf") else (m.get("sender") or {}).get("name", "?")
+        body = m.get("text") or f"[{m.get('kind', '?')}]"
+        lines.append(f"[{when}] {who}：{body}")
+    tpl = template or "请总结以下聊天记录。"
+    head = (tpl.replace("{name}", session_name)
+               .replace("{date}", time.strftime("%Y-%m-%d"))
+               .replace("{count}", str(len(items))))
+    return head + "\n\n---\n" + "\n".join(lines)
+
+
+# ---------------------------------------------------------------- 应用
+def create_app(cache: Path = CACHE, source: Path | None = None,
+               keys_path: Path = MCP / "keys.json", background: bool = True,
+               port: int = 8899, metrics: bool = True):
+    keys = json.loads(Path(keys_path).read_text(encoding="utf-8"))
+    source = Path(source) if source else default_source(keys_path)
+    syncer = Syncer(source, Path(cache), Path(keys_path))
+    viewer = Viewer(Path(cache), source, keys, lock=syncer.lock)   # 读写共用一把锁
+    status = {"syncError": None, "ticks": 0, "startedAt": time.time(), "tickAt": 0.0}
+
+    def loop():
+        while True:
+            try:
+                syncer.tick()
+                status["syncError"] = None
+            except Exception as exc:  # noqa: BLE001
+                status["syncError"] = f"{type(exc).__name__}: {exc}"
+                print(f"[viewer] 同步异常：{status['syncError']}")
+            try:
+                viewer.reload()
+                status["ticks"] += 1
+                status["tickAt"] = time.time()
+            except Exception as exc:  # noqa: BLE001
+                print(f"[viewer] 刷新异常：{exc}")
+            time.sleep(2)
+
+    syncer.ensure()
+    viewer.reload()
+    if background:
+        threading.Thread(target=loop, name="sync", daemon=True).start()
+
+    # 定时任务：跑在服务端，页面关了照样执行（用户明确要求）
+    def run_task(task: dict) -> tuple[bool, str]:
+        import store as _store
+        sid = (task.get("sids") or [None])[0]
+        if not sid:
+            return False, "任务没有绑定会话"
+        name = viewer.sessions.get(sid, {}).get("name") or sid
+        start, end = _store.range_window(task.get("range") or "今日")
+        items = viewer.range_messages(sid, start, end)
+        if not items:
+            return True, "时间窗内没有消息，跳过"
+        prompt = build_prompt(name, items, task.get("prompt") or "")
+        got = ai.call_model(prompt)
+        rec = {
+            "id": f"r{int(time.time() * 1000)}",
+            "sid": sid, "name": name,
+            "type": viewer.sessions.get(sid, {}).get("type", "c2c"),
+            "date": time.strftime("%Y-%m-%d"), "hm": time.strftime("%H:%M"),
+            "count": len(items), "model": got["model"],
+            "range": task.get("range") or "今日",
+            "task": task.get("name") or "定时任务",
+            "body": got["text"],
+        }
+        _store.add_result(rec)
+        return True, f"{len(items)} 条 → {got['ms']}ms"
+
+    scheduler = None
+    if background:
+        try:
+            scheduler = store.Scheduler(run_task, logger=print).start()
+            print(f"[sched] 定时任务调度已启动（任务数 {len(store.list_tasks())}）")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[sched] 调度启动失败（不影响其他功能）：{exc}")
+
+    # 自监控：只采自己这个进程（ctypes，不碰 WMI），每 5s 落一行 metrics.csv
+    sampler = None
+    if metrics:
+        try:
+            from monitor import Sampler
+            sampler = Sampler(pid=os.getpid(), port=port,
+                              csv_path=Path(__file__).resolve().parent / "metrics.csv").start()
+            print(f"[monitor] 自监控已启动 pid={os.getpid()} → chatview/metrics.csv")
+        except Exception as exc:  # noqa: BLE001
+            print(f"[monitor] 自监控启动失败（不影响服务）：{exc}")
+
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+    app.add_middleware(TrustedHostMiddleware, allowed_hosts=["127.0.0.1", "localhost"])
+
+    @app.get("/")
+    @app.get("/index.html")
+    def index():
+        page = (WEB / "index.html").read_text(encoding="utf-8")
+        page = page.replace("<body>", '<body data-source="snapshot">', 1)
+        return HTMLResponse(page, headers=PRIVATE_HEADERS)
+
+    @app.get("/api/status")
+    def api_status():
+        info = syncer.status()
+        latest = max((s.get("lastTime") or 0 for s in viewer.sessions.values()), default=0)
+        return JSONResponse({
+            **info,
+            "tickAt": status["tickAt"],
+            "latestMessage": latest,
+            "self": {"username": viewer.account, "name": viewer.self_name,
+                     "avatar": viewer.account in viewer.avatar_users},
+            "sessions": len(viewer.sessions),
+            "ticks": status["ticks"],
+            "syncError": status["syncError"],
+            "uptime": round(time.time() - status["startedAt"], 1),
+        }, headers=PRIVATE_HEADERS)
+
+    @app.get("/api/health")
+    def api_health():
+        """一眼看结论：ok / 告警原因 + 最新一条采样。"""
+        if sampler is None:
+            return JSONResponse({"ok": True, "warns": ["自监控未启用"], "now": {}},
+                                headers=PRIVATE_HEADERS)
+        return JSONResponse(sampler.health(), headers=PRIVATE_HEADERS)
+
+    @app.get("/api/sessions")
+    def sessions():
+        return JSONResponse({"self": {"username": viewer.account, "name": viewer.self_name,
+                                      "avatar": viewer.account in viewer.avatar_users},
+                             "sessions": viewer.session_list(),
+                             "syncedAt": viewer.synced_at}, headers=PRIVATE_HEADERS)
+
+    @app.get("/api/messages")
+    def messages(session: str = Query(min_length=1, max_length=256),
+                 before: str | None = Query(default=None, max_length=2048),
+                 limit: int = Query(default=30, ge=1, le=100)):
+        try:
+            return JSONResponse(viewer.messages(session, before, limit), headers=PRIVATE_HEADERS)
+        except (sqlite3.Error, SnapshotError):
+            raise HTTPException(503, "缓存读取失败，请稍后重试") from None
+
+    @app.get("/api/unread")
+    def unread(session: str = Query(min_length=1, max_length=256)):
+        try:
+            return JSONResponse(viewer.unread(session), headers=PRIVATE_HEADERS)
+        except (sqlite3.Error, SnapshotError):
+            raise HTTPException(503, "缓存读取失败，请稍后重试") from None
+
+    # ---------- AI ----------
+    @app.get("/api/ai/config")
+    def ai_config_get():
+        # 只回 hasKey，绝不回明文密钥
+        return JSONResponse(ai.public_config(), headers=PRIVATE_HEADERS)
+
+    @app.post("/api/ai/config")
+    def ai_config_set(payload: dict):
+        try:
+            saved = ai.save_config(payload or {})
+        except OSError as exc:
+            raise HTTPException(500, f"配置写入失败：{exc}") from None
+        print("[ai] 配置已更新（密钥不回显）")
+        return JSONResponse(saved, headers=PRIVATE_HEADERS)
+
+    @app.post("/api/ai/test")
+    def ai_test():
+        try:
+            return JSONResponse(ai.test_connection(), headers=PRIVATE_HEADERS)
+        except ai.AIError as exc:
+            return JSONResponse({"ok": False, "code": exc.code, "message": exc.message},
+                                status_code=exc.status, headers=PRIVATE_HEADERS)
+
+    @app.post("/api/ai/summarize")
+    def ai_summarize(payload: dict):
+        """前端已经把消息拼成纯文本 prompt 了，这里只负责转发。
+
+        不解析 messages 数组：那样会把"怎么组织上下文"耦合到后端，
+        而前端才是知道用户配了什么提示词、过滤了哪些消息的一方。
+        """
+        prompt = (payload or {}).get("prompt")
+        if not isinstance(prompt, str) or not prompt.strip():
+            raise HTTPException(400, "prompt 为空")
+        if len(prompt) > 400_000:
+            raise HTTPException(413, "内容过长，请缩小时间范围")
+        try:
+            got = ai.call_model(prompt)
+        except ai.AIError as exc:
+            print(f"[ai] 总结失败 {exc.code}: {exc.message}")
+            return JSONResponse({"error": exc.code, "message": exc.message},
+                                status_code=exc.status, headers=PRIVATE_HEADERS)
+        print(f"[ai] 总结完成 {got['model']} {got['ms']}ms "
+              f"in={got['usage'].get('prompt_tokens', '?')} out={got['usage'].get('completion_tokens', '?')}")
+        return JSONResponse({"text": got["text"], "model": got["model"],
+                             "usage": got["usage"], "ms": got["ms"]},
+                            headers=PRIVATE_HEADERS)
+
+    # ---------- 汇总结果 / 定时任务（存 JSON，刷新不丢） ----------
+    @app.get("/api/results")
+    def results_get(limit: int = Query(default=0, ge=0, le=2000), sid: str = Query(default="")):
+        return JSONResponse({"items": store.list_results(limit, sid)}, headers=PRIVATE_HEADERS)
+
+    @app.post("/api/results")
+    def results_add(payload: dict):
+        if not isinstance(payload, dict) or not payload.get("sid"):
+            raise HTTPException(400, "缺少 sid")
+        try:
+            return JSONResponse(store.add_result(payload), headers=PRIVATE_HEADERS)
+        except OSError as exc:
+            raise HTTPException(500, f"写入失败：{exc}") from None
+
+    @app.delete("/api/results/{rid}")
+    def results_del(rid: str):
+        return JSONResponse({"deleted": store.delete_result(rid)}, headers=PRIVATE_HEADERS)
+
+    @app.get("/api/tasks")
+    def tasks_get():
+        return JSONResponse({"items": store.list_tasks()}, headers=PRIVATE_HEADERS)
+
+    @app.post("/api/tasks")
+    def tasks_save(payload: dict):
+        items = (payload or {}).get("items")
+        if not isinstance(items, list):
+            raise HTTPException(400, "items 必须是数组")
+        try:
+            return JSONResponse({"items": store.save_tasks(items)}, headers=PRIVATE_HEADERS)
+        except OSError as exc:
+            raise HTTPException(500, f"写入失败：{exc}") from None
+
+    @app.post("/api/tasks/run")
+    def tasks_run(payload: dict):
+        """手动触发一次，方便验证配置对不对（不等定时）。"""
+        tid = (payload or {}).get("id")
+        task = next((t for t in store.list_tasks() if t.get("id") == tid), None)
+        if task is None:
+            raise HTTPException(404, "任务不存在")
+        try:
+            ok, note = run_task(task)
+        except ai.AIError as exc:
+            return JSONResponse({"ok": False, "code": exc.code, "message": exc.message},
+                                status_code=exc.status, headers=PRIVATE_HEADERS)
+        except Exception as exc:  # noqa: BLE001
+            return JSONResponse({"ok": False, "message": f"{type(exc).__name__}: {exc}"},
+                                status_code=500, headers=PRIVATE_HEADERS)
+        store.mark_run(tid, ok, note)
+        return JSONResponse({"ok": ok, "note": note}, headers=PRIVATE_HEADERS)
+
+    @app.get("/api/avatar")
+    def avatar(u: str = Query(min_length=1, max_length=128)):
+        blob = viewer.avatar(u)
+        if not blob:
+            raise HTTPException(404, "没有头像")
+        return Response(blob, media_type="image/jpeg", headers={**PRIVATE_HEADERS,
+                                                               "Cache-Control": "public, max-age=3600"})
+
+    @app.get("/api/media/image")
+    def media_image(md5: str = Query(pattern="^[0-9a-f]{32}$"), thumb: bool = False, v: str = ""):
+        got = viewer.image_bytes(md5, thumb)
+        if not got:
+            raise HTTPException(404, "图片不在本地")
+        mime, blob = got
+        return Response(blob, media_type=mime,
+                        headers={**PRIVATE_HEADERS, "Cache-Control": "public, max-age=86400"})
+
+    @app.get("/api/media/video")
+    def media_video(md5: str = Query(pattern="^[0-9a-f]{32}$")):
+        path = viewer.video_file(md5)
+        if not path:
+            raise HTTPException(404, "视频不在本地")
+        return FileResponse(path, media_type="video/mp4", headers=PRIVATE_HEADERS)
+
+    @app.get("/api/media/cover")
+    def media_cover(md5: str = Query(pattern="^[0-9a-f]{32}$")):
+        path = viewer.video_cover(md5)
+        if not path:
+            raise HTTPException(404, "没有封面")
+        return FileResponse(path, media_type="image/jpeg",
+                            headers={**PRIVATE_HEADERS, "Cache-Control": "public, max-age=86400"})
+
+    @app.get("/api/media/file")
+    def media_file(name: str = Query(min_length=1, max_length=200),
+                   size: int = Query(default=0, ge=0)):
+        path = viewer.file_path(name, size)
+        if not path:
+            raise HTTPException(404, "文件不在本地")
+        mime = mimetypes.guess_type(path.name)[0] or "application/octet-stream"
+        return FileResponse(path, media_type=mime,
+                            headers={**PRIVATE_HEADERS,
+                                     "Content-Disposition": f"attachment; filename*=UTF-8''{quote(path.name)}"})
+
+    app.mount("/", StaticFiles(directory=WEB), name="web")
+    app.state.viewer = viewer
+    app.state.syncer = syncer
+    return app
+
+
+def main():
+    import argparse
+
+    import uvicorn
+
+    parser = argparse.ArgumentParser(description="本地聊天查看器（增量同步缓存）")
+    parser.add_argument("--port", type=int, default=8899)
+    parser.add_argument("--cache", type=Path, default=CACHE)
+    parser.add_argument("--source", type=Path)
+    parser.add_argument("--keys", type=Path, default=MCP / "keys.json")
+    parser.add_argument("--no-sync", action="store_true", help="不启动后台同步线程")
+    parser.add_argument("--no-metrics", action="store_true", help="不写 metrics.csv 自监控")
+    args = parser.parse_args()
+    app = create_app(args.cache, args.source, args.keys, background=not args.no_sync,
+                     port=args.port, metrics=not args.no_metrics)
+    uvicorn.run(app, host="127.0.0.1", port=args.port, access_log=False)
+
+
+if __name__ == "__main__":
+    main()

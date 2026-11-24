@@ -1,0 +1,276 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>聊天记录</title>
+<link rel="stylesheet" href="style.css">
+<script>
+  try {
+    var t = localStorage.getItem("chatview.theme");
+    if (t) document.documentElement.dataset.theme = t;
+    else if (matchMedia("(prefers-color-scheme: dark)").matches) document.documentElement.dataset.theme = "dark";
+  } catch (e) {}
+</script>
+</head>
+<body>
+<div class="app" id="app">
+
+  <aside class="sidebar">
+    <div class="sb-head">
+      <div class="avatar" id="meAvatar">我</div>
+      <div class="sb-me">
+        <div class="sb-name" id="meName">我</div>
+        <div class="sb-sub" id="meSub">本地快照</div>
+      </div>
+      <button class="icon-btn" id="themeBtn" title="切换深浅色">
+        <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7">
+          <path d="M21 12.8A9 9 0 1 1 11.2 3a7 7 0 0 0 9.8 9.8z"/>
+        </svg>
+      </button>
+    </div>
+
+    <div class="sb-nav">
+      <button class="nav-item" id="navSummary">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7">
+          <rect x="3" y="4" width="18" height="16" rx="2.5"/><path d="M7 9h6M7 13h10M7 17h4"/>
+        </svg>
+        汇总中心<span class="n-count" id="navSumCount">0</span>
+      </button>
+      <button class="nav-item" id="navSettings">
+        <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7">
+          <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>
+        </svg>
+        设置
+      </button>
+    </div>
+
+    <div class="sb-sec"><span>聊天</span><button class="hidden-chip" id="hiddenChip">已隐藏 0</button></div>
+
+    <div class="search-wrap">
+      <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
+        <circle cx="11" cy="11" r="7"/><path d="M20 20l-3.6-3.6"/>
+      </svg>
+      <input type="text" id="search" placeholder="搜索聊天" autocomplete="off" spellcheck="false">
+    </div>
+
+    <div class="sb-list" id="sbList" role="listbox" aria-label="会话列表"></div>
+
+    <div class="sb-foot">
+      <span id="footStat">—</span>
+      <span id="footModel">—</span>
+    </div>
+  </aside>
+
+  <div class="main">
+
+    <section class="workspace" id="workspace">
+      <main class="chat">
+        <header class="chat-head">
+          <button class="icon-btn back-btn" id="backBtn" aria-label="返回会话列表">
+            <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="1.9">
+              <path d="M15 5l-7 7 7 7"/>
+            </svg>
+          </button>
+          <div class="ch-text">
+            <div class="chat-title" id="chatTitle">选择一个聊天</div>
+            <div class="chat-sub" id="chatSub"></div>
+          </div>
+          <button class="icon-btn" id="jumpBtn" title="回到底部">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9">
+              <path d="M12 5v14M6 13l6 6 6-6"/>
+            </svg>
+          </button>
+        </header>
+        <div class="chat-body" id="chatBody"></div>
+        <footer class="readonly-bar">
+          <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.9">
+            <rect x="4" y="10" width="16" height="10" rx="2"/><path d="M8 10V7a4 4 0 0 1 8 0v3"/>
+          </svg>
+          只读模式 · 不会向微信发送任何数据
+        </footer>
+      </main>
+
+      <div class="splitter" id="splitter"></div>
+
+      <aside class="ops" id="ops">
+        <header class="ops-head">
+          <div class="tabs">
+            <button class="tab on" data-tab="pick">选择</button>
+            <button class="tab" data-tab="hist">历史</button>
+          </div>
+          <button class="icon-btn" id="cfgBtn" title="本群配置" style="margin-left:auto">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.7">
+              <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1A1.7 1.7 0 0 0 4.6 9a1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/>
+            </svg>
+          </button>
+        </header>
+
+        <div class="ops-body" id="pickPane">
+          <div class="time-row">
+            <button class="tbtn placeholder" id="unreadBtn" title="待后端支持">选未读</button>
+            <button class="tbtn" data-range="today">今日</button>
+            <button class="tbtn" data-range="yesterday">昨日</button>
+            <button class="tbtn" data-range="3d">近三天</button>
+            <button class="tbtn" id="calBtn">日期
+              <svg viewBox="0 0 24 24" width="10" height="10" fill="none" stroke="currentColor" stroke-width="1.9">
+                <rect x="3" y="5" width="18" height="16" rx="2.5"/><path d="M8 3v4M16 3v4M3 10h18"/>
+              </svg>
+            </button>
+          </div>
+
+          <div class="stat-row">
+            <div class="sr-l"><b id="selCount">0</b><span>条已选</span></div>
+            <div class="sr-r" id="statSub">共 0 条</div>
+          </div>
+
+          <div class="qa-row">
+            <button class="qa-btn" data-qa="all">全选</button>
+            <button class="qa-btn" data-qa="none">清空</button>
+          </div>
+
+          <button class="btn-primary" id="genBtn" disabled>请先选择消息</button>
+
+          <div class="res-sec">
+            <div class="res-head">
+              <div class="res-title" id="resTitle">最近一次结果</div>
+              <button class="res-tog" id="resTog"></button>
+            </div>
+            <div class="res-meta-line" id="resMeta" hidden></div>
+            <div class="res-body" id="resBody"></div>
+            <div class="res-foot" id="resFoot" hidden>
+              <button class="ghost" id="copyBtn">复制</button>
+              <button class="ghost" id="toSumBtn">去汇总中心</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="ops-body scrollable" id="histPane" hidden>
+          <div id="histBody"></div>
+        </div>
+
+        <div class="ops-body scrollable" id="cfgPane" hidden>
+          <div class="cfg-head">
+            <button class="cfg-back" id="cfgBack">‹ 返回</button>
+            <div class="cfg-title" id="cfgTitle">本群配置</div>
+            <button class="cfg-save" id="cfgSave">保存</button>
+          </div>
+
+          <div class="cfg-sec">
+            <h5>过滤条件<span class="hint">生成时生效，聊天区仍全部展示</span></h5>
+            <div class="switches">
+              <label class="sw"><input type="checkbox" class="cfg-sw" data-k="sys" checked><i></i><span>系统消息</span></label>
+              <label class="sw"><input type="checkbox" class="cfg-sw" data-k="noise" checked><i></i><span>广告划水</span></label>
+              <label class="sw"><input type="checkbox" class="cfg-sw" data-k="words" checked><i></i><span>过滤词</span></label>
+              <label class="sw"><input type="checkbox" class="cfg-sw" data-k="non"><i></i><span>排除非文本</span></label>
+            </div>
+            <textarea class="ta" id="cfgWords" spellcheck="false" style="min-height:48px"></textarea>
+            <div class="ta-hint">空格或换行分隔</div>
+          </div>
+
+          <div class="cfg-sec">
+            <h5>提示词<span class="hint">留空则用全局默认</span></h5>
+            <textarea class="ta" id="cfgPrompt" spellcheck="false"></textarea>
+            <div class="ta-hint">变量：<code>{name}</code> <code>{date}</code> <code>{count}</code></div>
+          </div>
+
+          <div class="cfg-sec">
+            <h5>定时整理<span class="hint">到点自动生成并归档</span></h5>
+            <label class="sw sm" style="margin-bottom:2px"><input type="checkbox" id="cfgSchedOn"><i></i><span>每天自动整理</span></label>
+            <div class="sched-row">
+              <input class="inp time" id="cfgSchedTime" value="23:30">
+              <select class="inp" id="cfgSchedRange">
+                <option>当天 00:00 至今</option>
+                <option>昨天全天</option>
+                <option>近三天</option>
+              </select>
+            </div>
+            <div class="ta-hint" id="cfgSchedLast">上次运行：暂无记录</div>
+          </div>
+        </div>
+      </aside>
+    </section>
+
+    <section class="page" id="summaryPage" hidden>
+      <header class="page-head">
+        <div class="page-title">汇总中心</div>
+        <div class="page-sub">所有会话的总结集中在这里</div>
+        <div class="page-tabs">
+          <button class="ptab on" data-ptab="all">全部结果</button>
+          <button class="ptab" data-ptab="tasks">定时任务</button>
+        </div>
+      </header>
+      <div class="page-body"><div class="page-inner" id="summaryBody"></div></div>
+    </section>
+
+    <section class="page" id="settingsPage" hidden>
+      <header class="page-head">
+        <div class="page-title">设置</div>
+        <div class="page-sub">全局默认值 · 单个群可在右侧配置覆盖</div>
+      </header>
+      <div class="page-body"><div class="page-inner">
+        <div class="set-grid">
+          <div class="set-card">
+            <div class="set-h"><span>全局过滤规则</span><span class="hint">新群默认套用</span></div>
+            <div class="switches">
+              <label class="sw"><input type="checkbox" id="gSys" checked><i></i><span>系统消息</span></label>
+              <label class="sw"><input type="checkbox" id="gNoise" checked><i></i><span>广告划水</span></label>
+              <label class="sw"><input type="checkbox" id="gWords" checked><i></i><span>过滤词</span></label>
+              <label class="sw"><input type="checkbox" id="gNon"><i></i><span>排除非文本</span></label>
+            </div>
+            <textarea class="ta" id="gWordsTa" spellcheck="false"></textarea>
+            <div class="ta-hint">这里改的是默认词库，单个群可在右侧覆盖</div>
+          </div>
+
+          <div class="set-card">
+            <div class="set-h"><span>全局提示词</span><span class="hint">可被单群覆盖</span></div>
+            <textarea class="ta" id="gPrompt" spellcheck="false" style="min-height:96px"></textarea>
+            <div class="ta-hint">变量：<code>{name}</code> <code>{date}</code> <code>{count}</code></div>
+          </div>
+
+          <div class="set-card">
+            <div class="set-h"><span>定时默认值</span><span class="hint">新建任务时套用</span></div>
+            <div class="field"><label>执行时间</label><input class="inp" id="gSchedTime" value="23:30"></div>
+            <div class="field"><label>默认范围</label>
+              <select class="inp" id="gSchedRange">
+                <option>当天 00:00 至今</option>
+                <option>昨天全天</option>
+                <option>近三天</option>
+              </select>
+            </div>
+            <div class="ta-hint">输出到 <code>chatview/digests/</code></div>
+          </div>
+
+          <div class="set-card">
+            <div class="set-h"><span>大模型</span><span class="hint">保存到服务端</span></div>
+            <div class="field"><label>服务商</label>
+              <select class="inp" id="cfProvider">
+                <option value="deepseek">DeepSeek</option>
+                <option value="zhipu">智谱 GLM</option>
+                <option value="kimi">Kimi (Moonshot)</option>
+                <option value="openai">OpenAI 兼容</option>
+                <option value="ollama">Ollama 本地</option>
+              </select>
+            </div>
+            <div class="field"><label>Base URL</label><input class="inp" id="cfBase"></div>
+            <div class="field"><label>API Key</label><input class="inp" id="cfKey" type="password" placeholder="sk-..."></div>
+            <div class="field"><label>模型</label><input class="inp" id="cfModel"></div>
+            <div class="field"><label>温度 <span id="cfTempV">0.3</span></label><input type="range" id="cfTemp" min="0" max="1" step="0.1" value="0.3"></div>
+            <div class="row">
+              <button class="ghost" id="testBtn">测试连通</button>
+              <button class="ghost" id="saveCfg" style="border-color:var(--accent-line);color:var(--accent-ink)">保存</button>
+            </div>
+          </div>
+        </div>
+      </div></div>
+    </section>
+
+  </div>
+</div>
+
+<div class="toast" id="toast" role="status"></div>
+
+<script src="mock.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
