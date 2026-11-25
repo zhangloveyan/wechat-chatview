@@ -101,6 +101,56 @@ IMAGE_MAGICS = (
 )
 _MISS = object()   # image 缓存的"未命中"哨兵（None 是合法值，表示确认不可用）
 
+def _extra_sub(buf: bytes | None) -> str:
+    """从 hardlink 的 extra_buffer（protobuf）里取子目录名。
+
+    type=4 的记录把真实文件名摊平了（像 `18`、`4_2`），真正的目录藏在
+    extra_buffer 的 field 1（string）里，例如 `d1d5929b23c4f4e3`。
+
+    只做最小解析：按 varint 走，遇到 length-delimited 的 field 1 就返回。
+    不引入 protobuf 依赖 —— 这里只需要一个字段，也不该为一个字段装包。
+    """
+    if not buf:
+        return ""
+    i, n = 0, len(buf)
+    try:
+        while i < n:
+            tag = buf[i]
+            i += 1
+            fieldno, wire = tag >> 3, tag & 7
+            if wire == 2:                       # length-delimited
+                ln = buf[i]
+                i += 1
+                if ln >= 0x80:                  # 变长长度，极少见但处理一下
+                    shift, val = 0, 0
+                    i -= 1
+                    while i < n:
+                        b = buf[i]
+                        i += 1
+                        val |= (b & 0x7F) << shift
+                        shift += 7
+                        if not b & 0x80:
+                            break
+                    ln = val
+                val = buf[i:i + ln]
+                i += ln
+                if fieldno == 1:
+                    return val.decode("ascii", "ignore")
+            elif wire == 0:                     # varint
+                while i < n and buf[i] & 0x80:
+                    i += 1
+                i += 1
+            elif wire == 5:                     # 32-bit
+                i += 4
+            elif wire == 1:                     # 64-bit
+                i += 8
+            else:
+                break
+    except (IndexError, ValueError):
+        return ""
+    return ""
+
+
 IMAGE_MIME = {"jpg": "image/jpeg", "png": "image/png", "wxgf": "image/jpeg", "gif": "image/gif",
               "bmp": "image/bmp", "bmff": "image/avif"}
 
@@ -657,7 +707,7 @@ class Viewer:
         self.member_names: dict[tuple[str, str], str] = {}
         self.member_count: dict[str, int] = {}
         self.kinds: dict[str, int] = {}          # username -> contact.local_type
-        self.images: dict[str, list[tuple[str, str, str]]] = {}
+        self.images: dict[str, list[tuple[str, str, str, str]]] = {}
         self.videos: dict[str, str] = {}
         self._sig: dict[str, tuple] = {}
         self._contact_sig: tuple = ()
@@ -886,16 +936,24 @@ class Viewer:
         if sig == self._hardlink_sig:
             return
         self._hardlink_sig = sig
-        images: dict[str, list[tuple[str, str, str]]] = defaultdict(list)
+        images: dict[str, list[tuple[str, str, str, str]]] = defaultdict(list)
         videos: dict[str, str] = {}
         with closing(sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)) as db:
             with self.lock:
                 months = {rowid: name for rowid, name in db.execute("SELECT rowid,username FROM dir2id")}
-                for md5, fname, d1, d2 in db.execute(
-                        "SELECT md5,file_name,dir1,dir2 FROM image_hardlink_info_v4 WHERE md5 IS NOT NULL"):
+                for md5, fname, d1, d2, ty, extra in db.execute(
+                        "SELECT md5,file_name,dir1,dir2,type,extra_buffer "
+                        "FROM image_hardlink_info_v4 WHERE md5 IS NOT NULL"):
                     chat, month = months.get(d1), months.get(d2)
-                    if md5 and fname and chat and month:
-                        images[md5].append((chat, month, fname))
+                    if not (md5 and fname and chat and month):
+                        continue
+                    # type=4（微信 4.0.3+ 的新存储）比老格式多一层目录：
+                    #   {chat}/{月份}/Rec/{extra_buffer 里的 sub}/Img/{file_name}
+                    # 老格式是 {chat}/{月份}/Img/{file_name}。
+                    # 不看 type 的话，这 1507 条会全部解析成不存在的路径 ——
+                    # 实测文件确实在 Rec/ 下面，同在 Img/ 找不到。
+                    sub = _extra_sub(extra) if ty == 4 else ""
+                    images[md5].append((chat, month, fname, sub))
                 for md5, fname in db.execute("SELECT md5,file_name FROM video_hardlink_info_v4 WHERE md5 IS NOT NULL"):
                     if md5 and fname:
                         videos[md5] = fname
@@ -1000,8 +1058,16 @@ class Viewer:
 
     # ---------- 媒体读取 ----------
     def image_paths(self, md5: str) -> list[Path]:
-        return [self.att / "attach" / chat / month / "Img" / fname
-                for chat, month, fname in self.images.get(md5, ())]
+        out: list[Path] = []
+        for chat, month, fname, sub in self.images.get(md5, ()):
+            base = self.att / "attach" / chat / month
+            if sub:
+                out.append(base / "Rec" / sub / "Img" / fname)
+                # 新格式的文件也可能已被微信挪回老位置，两个都试
+                out.append(base / "Img" / fname)
+            else:
+                out.append(base / "Img" / fname)
+        return out
 
     def image_bytes(self, md5: str, thumb: bool) -> tuple[str, bytes] | None:
         key = (md5, thumb)
