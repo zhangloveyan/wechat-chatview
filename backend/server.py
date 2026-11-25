@@ -1217,6 +1217,17 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         page = page.replace("<body>", '<body data-source="snapshot">', 1)
         return HTMLResponse(page, headers=PRIVATE_HEADERS)
 
+    @app.get("/favicon.ico")
+    def favicon():
+        # 内联一个 16x16 的 SVG，省得浏览器每次开页面都报一条 404。
+        # 不落文件：图标不该占一个静态资源的维护成本。
+        svg = ('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 16 16">'
+               '<rect width="16" height="16" rx="4" fill="#3b7ddd"/>'
+               '<path d="M4 5.5h8M4 8h8M4 10.5h5" stroke="#fff" stroke-width="1.4" '
+               'stroke-linecap="round"/></svg>')
+        return Response(svg, media_type="image/svg+xml",
+                        headers={**PRIVATE_HEADERS, "Cache-Control": "public, max-age=86400"})
+
     @app.get("/api/status")
     def api_status():
         info = syncer.status()
