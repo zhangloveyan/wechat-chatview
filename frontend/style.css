@@ -274,6 +274,16 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 
 .res-sec{flex:0 0 auto;display:flex;flex-direction:column;border-top:1px solid var(--line);padding-top:9px;gap:7px}
 .res-head{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+
+/* 结果卡片的标题行操作：复制 / 删除。
+   三处（最近一次结果、历史、汇总中心）共用，位置和样式保持一致。
+   折叠时也显示，不用展开就能直接复制或删掉。 */
+.res-acts{display:flex;gap:4px;align-items:center;flex:0 0 auto;margin-left:auto}
+.res-act{height:24px;padding:0 8px;border:1px solid var(--line);border-radius:6px;
+  font-size:var(--fs-2xs);color:var(--text-2);background:var(--card);white-space:nowrap;transition:all .12s}
+.res-act:hover{border-color:var(--accent-line);color:var(--accent-ink)}
+.res-act.danger:hover{border-color:var(--danger, #e24b4a);color:var(--danger, #e24b4a);background:var(--danger-soft, #fcebeb)}
+
 .res-title{font-size:var(--fs-md);font-weight:500;color:var(--text-2);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .res-tog{font-size:var(--fs-xs);color:var(--text-3);display:inline-flex;align-items:center;gap:3px;padding:2px 4px;border-radius:5px;flex:0 0 auto}
 .res-tog:hover{background:var(--chip);color:var(--text-2)}
@@ -374,13 +384,17 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .rgroup{font-size:var(--fs-2xs);color:var(--text-3);letter-spacing:.4px;margin:13px 0 5px;display:flex;align-items:center;gap:7px}
 .rgroup:first-child{margin-top:0}
 .rgroup::after{content:"";flex:1;height:1px;background:var(--line)}
-.ritem{display:flex;gap:9px;align-items:flex-start;padding:9px 11px;border:1px solid var(--line);border-radius:8px;background:var(--card);margin-bottom:5px;cursor:pointer;transition:border-color .12s}
+.ritem{display:block;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);margin-bottom:5px;transition:border-color .12s}
 .ritem:hover{border-color:var(--accent-line)}
+.ritem.open{border-color:var(--accent-line);background:var(--card)}
+.ritem .hitem-top{display:flex;gap:9px;align-items:flex-start;cursor:pointer}
+.ritem .h-expand{margin-top:9px;padding-top:9px;border-top:1px solid var(--line)}
+.ritem .h-expand .res-body{font-size:var(--fs-md);line-height:1.75;white-space:pre-wrap;word-break:break-word}
 .ritem .r-ico{width:24px;height:24px;border-radius:6px;background:var(--accent-soft);color:var(--accent-ink);display:grid;place-items:center;flex:0 0 24px}
 .ritem .r-main{flex:1;min-width:0}
 .ritem .r-t{font-size:var(--fs-sm);font-weight:500;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
 .ritem .r-s{font-size:var(--fs-2xs);color:var(--text-3);margin-top:3px;display:flex;gap:7px;flex-wrap:wrap}
-.ritem .r-x{font-size:var(--fs-2xs);color:var(--text-3);flex:0 0 auto}
+.ritem .h-x{font-size:var(--fs-2xs);color:var(--text-3);flex:0 0 auto;white-space:nowrap}
 .r-detail{display:flex;flex-direction:column;gap:10px}
 .back-link{display:inline-flex;align-items:center;gap:4px;font-size:var(--fs-sm);color:var(--text-2);margin-bottom:2px;align-self:flex-start;padding:3px 5px;border-radius:5px}
 .back-link:hover{background:var(--chip);color:var(--accent-ink)}

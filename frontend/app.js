@@ -735,6 +735,59 @@
       .replace(/<[^>]+>/g, "");
   }
 
+  /* ================= 结果的复制 / 删除 =================
+     三处（最近一次结果、历史、汇总中心）共用这两个，行为才不会各走各的。 */
+
+  function copyResult(rid) {
+    var rec = st.results.find(function (r) { return r.id === rid; });
+    if (!rec) { toast("找不到这条结果"); return; }
+    var txt = stripTags(rec.body || "");
+    if (!txt) { toast("这条结果没有内容"); return; }
+    if (navigator.clipboard) {
+      navigator.clipboard.writeText(txt).then(
+        function () { toast("已复制"); },
+        function () { toast("复制失败"); });
+    } else {
+      toast("复制失败");
+    }
+  }
+
+  /* 删除结果：先弹确认，确认后调 DELETE /api/results/{id}。
+     后端接口早就有（store.delete_result），只是前端一直没接。 */
+  function askDeleteResult(rid) {
+    var rec = st.results.find(function (r) { return r.id === rid; });
+    if (!rec) { toast("找不到这条结果"); return; }
+    var name = rec.name || "这条总结";
+    var when = (rec.date || "") + " " + (rec.hm || "");
+    var ok = window.confirm("确定删除这条总结吗？\n\n" + name + "\n" + when + " · " + rec.count + " 条\n\n删除后无法恢复。");
+    if (!ok) return;
+    deleteResult(rid);
+  }
+
+  async function deleteResult(rid) {
+    if (!snapshot) {
+      st.results = st.results.filter(function (r) { return r.id !== rid; });
+      if (st.sumOpen === rid) st.sumOpen = null;
+      renderResult(); renderHist(); renderSummary();
+      toast("已删除（演示模式）");
+      return;
+    }
+    try {
+      var resp = await fetch("/api/results/" + encodeURIComponent(rid), { method: "DELETE" });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      st.results = st.results.filter(function (r) { return r.id !== rid; });
+      if (st.sumOpen === rid) st.sumOpen = null;
+      // 清掉该会话的"当前结果"指针，否则「最近一次结果」还指向已删的那条
+      Object.keys(st.currentResult).forEach(function (sid) {
+        if (st.currentResult[sid] === rid) delete st.currentResult[sid];
+      });
+      renderResult(); renderHist(); renderSummary(); renderSessions();
+      toast("已删除");
+    } catch (e) {
+      toast("删除失败：" + e.message);
+    }
+  }
+
   function renderResult(streamText) {
     if (!st.current) return;
     var rec = currentResult();
@@ -745,7 +798,7 @@
       $("resBody").innerHTML = '<div class="empty"><div>这个群还没有总结</div><div style="font-size:var(--fs-sm)">勾选消息后点上方生成</div></div>';
       $("resBody").hidden = st.collapsed;
       $("resMeta").hidden = true;
-      $("resFoot").hidden = true;
+      $("resActs").hidden = true;   // 没有结果就没有可复制/删除的东西
       return;
     }
     var metaText = rec ? (rec.date + " " + rec.hm + " · " + rec.count + " 条 · " + rec.model) : "生成中…";
@@ -753,11 +806,11 @@
     $("resMeta").textContent = metaText;
     $("resMeta").hidden = st.collapsed;
     $("resBody").hidden = st.collapsed;
-    $("resFoot").hidden = st.collapsed;
+    // 复制/删除跟着标题行走，折叠时也保持可见 —— 不用展开就能直接复制或删掉
+    $("resActs").hidden = !rec || streamText != null;
     if (st.collapsed) { $("resBody").innerHTML = ""; return; }
     if (streamText != null) { $("resBody").textContent = streamText; return; }
     $("resBody").innerHTML = rec.body || "";
-    $("resFoot").hidden = false;
   }
 
   function setCollapsed(v) {
@@ -877,15 +930,19 @@
     list.forEach(function (r) {
       if (r.date !== last) { html += '<div class="hgroup">' + esc(r.date) + "</div>"; last = r.date; }
       var isOpen = r.id === openId;
+      // 复制/删除放在标题行右侧，和「最近一次结果」保持一致。
+      // 折叠时也显示：不用展开就能直接复制或删掉。
       html += '<div class="hitem' + (isOpen ? " open" : "") + '" data-rid="' + esc(r.id) + '">' +
         '<div class="hitem-top"><div class="h-main"><div class="h-t">' + r.count + " 条 · " + esc(r.range) +
           (r.task ? '<span class="tag-sess">定时</span>' : "") + "</div>" +
           '<div class="h-s"><span>' + esc(r.model) + "</span><span>" + esc(r.hm) + "</span></div></div>" +
+        '<div class="res-acts">' +
+          '<button class="res-act" data-hact="copy" data-hid="' + esc(r.id) + '">复制</button>' +
+          '<button class="res-act danger" data-hact="del" data-hid="' + esc(r.id) + '">删除</button>' +
+        "</div>" +
         '<div class="h-x">' + (isOpen ? "收起 ▴" : "展开 ▾") + "</div></div>";
       if (isOpen) {
-        html += '<div class="h-expand">' + (r.body || "") +
-          '<div class="h-act"><button data-hact="copy" data-hid="' + esc(r.id) + '">复制</button>' +
-          '<button data-hact="sum" data-hid="' + esc(r.id) + '">在汇总中心查看</button></div></div>';
+        html += '<div class="h-expand">' + (r.body || "") + "</div>";
       }
       html += "</div>";
     });
@@ -893,26 +950,40 @@
   }
 
   /* ================= 汇总中心 ================= */
+  /* 汇总中心：卡片就地展开，不再跳详情子页。
+     标题行右侧固定是「复制 / 删除 / 展开」，和「最近一次结果」「历史」一致。
+     原来点一下进子页、还要点「返回列表」，多一层没必要的跳转。 */
   function renderSummary() {
     if (st.ptab === "tasks") { renderTasks(); return; }
-    if (st.detail) { renderDetail(); return; }
     if (!st.results.length) {
       $("summaryBody").innerHTML = '<div class="load-hint" style="padding:50px 0;line-height:1.9">还没有生成结果<br><span style="font-size:var(--fs-sm)">在右侧勾选消息后点击生成</span></div>';
       return;
     }
+    var openId = st.sumOpen;
     var html = '<div class="sum-toolbar"><input class="sum-search" id="sumQ" placeholder="搜索会话名或日期">' +
       '<span class="sum-hint">共 ' + st.results.length + " 份 · " +
       new Set(st.results.map(function (r) { return r.sid; })).size + " 个会话</span></div>";
     var last = "";
     st.results.forEach(function (r) {
       if (r.date !== last) { html += '<div class="rgroup">' + esc(r.date) + "</div>"; last = r.date; }
-      html += '<div class="ritem" data-rid="' + esc(r.id) + '">' +
-        '<div class="r-ico"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h9l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M8 13h8M8 17h5"/></svg></div>' +
-        '<div class="r-main"><div class="r-t">' + esc(r.name) +
-          (r.type === "room" ? '<span class="tag-sess">群</span>' : "") +
-          (r.task ? '<span class="tag-sess">定时</span>' : "") + "</div>" +
-          '<div class="r-s"><span>' + r.count + " 条</span><span>" + esc(r.range) + "</span><span>" + esc(r.model) + "</span></div></div>" +
-        '<div class="r-x">' + esc(r.hm) + "</div></div>";
+      var isOpen = r.id === openId;
+      html += '<div class="ritem' + (isOpen ? " open" : "") + '" data-rid="' + esc(r.id) + '">' +
+        '<div class="hitem-top">' +
+          '<div class="r-ico"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h9l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M8 13h8M8 17h5"/></svg></div>' +
+          '<div class="r-main"><div class="r-t">' + esc(r.name) +
+            (r.type === "room" ? '<span class="tag-sess">群</span>' : "") +
+            (r.task ? '<span class="tag-sess">定时</span>' : "") + "</div>" +
+            '<div class="r-s"><span>' + r.count + " 条</span><span>" + esc(r.range) + "</span><span>" + esc(r.model) + "</span><span>" + esc(r.hm) + "</span></div></div>" +
+          '<div class="res-acts">' +
+            '<button class="res-act" data-hact="copy" data-hid="' + esc(r.id) + '">复制</button>' +
+            '<button class="res-act danger" data-hact="del" data-hid="' + esc(r.id) + '">删除</button>' +
+          "</div>" +
+          '<div class="h-x">' + (isOpen ? "收起 ▴" : "展开 ▾") + "</div>" +
+        "</div>";
+      if (isOpen) {
+        html += '<div class="h-expand"><div class="res-body">' + (r.body || "") + "</div></div>";
+      }
+      html += "</div>";
     });
     $("summaryBody").innerHTML = html;
     var q = $("sumQ");
@@ -923,17 +994,6 @@
         n.style.display = (!v || (r.name + r.date + r.range).toLowerCase().indexOf(v) >= 0) ? "" : "none";
       });
     });
-  }
-
-  function renderDetail() {
-    var r = st.detail;
-    $("summaryBody").innerHTML = '<div class="r-detail">' +
-      '<button class="back-link" id="backList">‹ 返回列表</button>' +
-      '<div class="res-meta-line" style="margin:0">' + esc(r.name) + " · " + r.count + " 条 · " +
-      esc(r.range) + " · " + esc(r.model) + " · " + esc(r.date) + " " + esc(r.hm) + "</div>" +
-      '<div class="r-doc"><div class="res-body">' + (r.body || "") + "</div></div>" +
-      '<div class="row"><button class="ghost" id="dCopy">复制</button>' +
-      '<button class="ghost" id="dOpen">回到该聊天</button></div></div>';
   }
 
   function renderTasks() {
@@ -1364,29 +1424,24 @@
     $("genBtn").addEventListener("click", doGenerate);
 
     $("copyBtn").addEventListener("click", function () {
+      // 复制「最近一次结果」：走和另两处同一个函数，保证复制的都是纯文本
+      var rec = currentResult();
+      if (rec) { copyResult(rec.id); return; }
       var txt = $("resBody").innerText;
       if (navigator.clipboard) navigator.clipboard.writeText(txt).then(function () { toast("已复制"); }, function () { toast("复制失败"); });
       else toast("复制失败");
     });
-    $("toSumBtn").addEventListener("click", function () {
-      st.detail = currentResult() || st.results[0];
-      st.ptab = "all";
-      Array.prototype.forEach.call(document.querySelectorAll(".ptab"), function (x) { x.classList.toggle("on", x.dataset.ptab === "all"); });
-      setView("summary");
+    $("delResBtn").addEventListener("click", function () {
+      var rec = currentResult();
+      if (!rec) { toast("没有可删除的结果"); return; }
+      askDeleteResult(rec.id);
     });
-
     $("histBody").addEventListener("click", function (e) {
       var act = e.target.closest("[data-hact]");
       if (act) {
-        var rec = st.results.find(function (r) { return r.id === act.dataset.hid; });
-        if (act.dataset.hact === "copy") {
-          if (rec && navigator.clipboard) navigator.clipboard.writeText(stripTags(rec.body || "")).then(function () { toast("已复制"); }, function () { toast("复制失败"); });
-        } else {
-          st.detail = rec || st.results[0];
-          st.ptab = "all";
-          Array.prototype.forEach.call(document.querySelectorAll(".ptab"), function (x) { x.classList.toggle("on", x.dataset.ptab === "all"); });
-          setView("summary");
-        }
+        var hid = act.dataset.hid;
+        if (act.dataset.hact === "copy") { copyResult(hid); return; }
+        if (act.dataset.hact === "del") { askDeleteResult(hid); return; }
         return;
       }
       if (e.target.closest(".h-expand")) return;
@@ -1426,29 +1481,32 @@
       if (!e.target.closest("#calPop") && !e.target.closest("#calBtn")) closeCal();
     });
 
-    $("navSummary").addEventListener("click", function () { st.detail = null; setView("summary"); });
+    $("navSummary").addEventListener("click", function () { setView("summary"); });
     $("navSettings").addEventListener("click", function () { setView("settings"); });
 
     document.querySelector("#summaryPage .page-tabs").addEventListener("click", function (e) {
       var t = e.target.closest("[data-ptab]");
       if (!t) return;
       st.ptab = t.dataset.ptab;
-      st.detail = null;
       Array.prototype.forEach.call(document.querySelectorAll(".ptab"), function (x) { x.classList.toggle("on", x.dataset.ptab === st.ptab); });
       renderSummary();
     });
 
     $("summaryBody").addEventListener("click", function (e) {
-      var n = e.target.closest(".ritem");
-      if (n) { st.detail = st.results.find(function (x) { return x.id === n.dataset.rid; }); renderSummary(); return; }
-      if (e.target.closest("#backList")) { st.detail = null; renderSummary(); return; }
-      if (e.target.closest("#dCopy")) {
-        if (st.detail && navigator.clipboard) navigator.clipboard.writeText(stripTags(st.detail.body || "")).then(function () { toast("已复制"); }, function () { toast("复制失败"); });
+      // 复制/删除优先，别被外层的展开点击吃掉
+      var act = e.target.closest("[data-hact]");
+      if (act) {
+        var hid = act.dataset.hid;
+        if (act.dataset.hact === "copy") { copyResult(hid); return; }
+        if (act.dataset.hact === "del") { askDeleteResult(hid); return; }
         return;
       }
-      if (e.target.closest("#dOpen")) {
-        var sid = st.detail && st.detail.sid;
-        if (sid && sessionById(sid)) selectSession(sid); else toast("该会话不在可见列表");
+      // 点卡片本体 = 就地展开/收起，不再跳子页
+      var n = e.target.closest(".ritem");
+      if (n) {
+        var rid = n.dataset.rid;
+        st.sumOpen = (st.sumOpen === rid) ? null : rid;
+        renderSummary();
         return;
       }
       if (e.target.closest("[data-run]")) { toast("定时任务需后端常驻调度"); return; }
