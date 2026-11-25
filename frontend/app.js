@@ -18,6 +18,7 @@
     hidden: [],
     current: null,
     msgs: {},          // sid -> 已加载消息
+    total: {},         // sid -> 该会话总消息数（来自 /api/messages 的 total）
     sel: {},           // sid -> Set(mid)
     range: {},         // sid -> {from,to,label,day}
     results: [],       // 生成结果
@@ -369,7 +370,10 @@
       case "video": {
         if (snapshot && md.md5) {
           var w = Number(md.w) || 220, h = Number(md.h) || 150;
-          body = '<div class="msg-video" data-video="' + esc(md.md5) + '" style="width:' + Math.min(220, w) + "px;aspect-ratio:" + w + "/" + h + '">' +
+          // 竖屏视频按 aspect-ratio 算会撑到 380px+（220 宽 × 16/9），
+          // 一屏放不下两条，选中的消息全被挤出去。限制最大高度 240。
+          var vh = Math.min(240, Math.round(Math.min(220, w) * h / Math.max(w, 1)));
+          body = '<div class="msg-video" data-video="' + esc(md.md5) + '" style="width:' + Math.min(220, w) + "px;height:" + vh + 'px">' +
             '<img class="v-cover" src="/api/media/cover?md5=' + esc(md.md5) + '" loading="lazy" alt="" onerror="this.remove()">' +
             '<div class="play-badge"><span><svg viewBox="0 0 24 24" width="15" height="15" fill="#fff"><path d="M9 7l9 5-9 5z"/></svg></span></div>' +
             (md.duration ? '<div class="video-len">' + esc(md.duration) + '"</div>' : "") + "</div>";
@@ -479,6 +483,11 @@
       updateStats();
       return;
     }
+    /* 重建 innerHTML 会把 scrollTop 冲成 0，用户会突然跳回顶部，
+       还容易误以为"刚点选中的效果没生效"。这里保存再恢复。 */
+    var prevTop = body.scrollTop;
+    var atBottom = body.scrollHeight - body.scrollTop - body.clientHeight < 8;
+
     var html = "";
     if (st.pageError) {
       html += '<div class="load-hint">更早消息加载失败 <button type="button" data-retry="older" style="text-decoration:underline">重试</button></div>';
@@ -497,16 +506,52 @@
       html += renderMsg(m);
     });
     body.innerHTML = html;
+    body.scrollTop = atBottom ? body.scrollHeight : prevTop;
     updateStats();
+  }
+
+  /* 选中一批消息后，把视图带到选中区域。
+     为什么不用 scrollIntoView({block:"center"})：群里常有单个视频/长图
+     占到 300~400px 高，居中第一条后屏幕里可能只看到那一条，其余选中项
+     全被挤出去，用户会以为"只选了一个"。
+     改成算选中区域的包围盒，滚到它的上边缘，让尽量多的选中项进视野。 */
+  function scrollToFirstSelected() {
+    var body = $("chatBody");
+    var sel = selSet();
+    if (!sel.size) return;
+    var rows = [];
+    realMsgs().forEach(function (m) {
+      if (!sel.has(m.id)) return;
+      var el = body.querySelector('.msg[data-mid="' + m.id.replace(/"/g, '\\"') + '"]');
+      if (el) rows.push(el);
+    });
+    if (!rows.length) return;
+
+    var bodyRect = body.getBoundingClientRect();
+    var firstTop = rows[0].getBoundingClientRect().top - bodyRect.top + body.scrollTop;
+    // 上边缘留 8px 余量，避免贴着边框看不清
+    body.scrollTo({ top: Math.max(0, firstTop - 8), behavior: "smooth" });
   }
 
   function updateStats() {
     var list = realMsgs();
     var sel = selSet();
+    /* 「共 N 条」要的是这个会话的总消息数，不是已加载数。
+       原来直接用 list.length（只有最近 30 条），显示"共 30 条"，
+       而实际群里上万条 —— 会让人误判"这个群没什么内容"。 */
+    var total = st.total[st.current];
+    if (typeof total !== "number" || !isFinite(total)) total = list.length;
+
+    // token 粗估：只按已加载消息里选中的那些算，够用且不需要额外请求。
+    // 选中很多但都不在当前页时会偏小，这是有意的取舍（不为此多打一次接口）。
     var chars = 0;
     list.forEach(function (m) { if (sel.has(m.id)) chars += (m.text || "").length + 4; });
+    var tokens = Math.round(chars / 1.6);
+
     $("selCount").textContent = sel.size;
-    $("statSub").textContent = "共 " + list.length + " 条 · 约 " + Math.round(chars / 1.6) + " tokens";
+    var sub = "共 " + total.toLocaleString("zh-CN") + " 条";
+    if (sel.size) sub += " · 已选约 " + tokens.toLocaleString("zh-CN") + " tokens";
+    $("statSub").textContent = sub;
     $("genBtn").disabled = sel.size === 0;
     $("genBtn").textContent = sel.size === 0 ? "请先选择消息" : "生成总结 · " + sel.size + " 条";
   }
@@ -528,6 +573,20 @@
      演示模式（snapshot=false）没有后端，退回内存筛选。 */
   async function applyRange(r) {
     if (!r) return;
+
+    /* 再点同一个范围 = 取消选中。
+       原来每次都 set.clear() 再重新填，结果一模一样，用户看着"点了没反应"。 */
+    var already = st.range[st.current];
+    var same = already && already.label === r.label && already.from === r.from && already.to === r.to;
+    if (same && selSet().size > 0) {
+      selSet().clear();
+      delete st.range[st.current];
+      renderChat();
+      renderTimeRow();
+      toast("已取消选中");
+      return;
+    }
+
     st.range[st.current] = r;
     var set = selSet();
     set.clear();
@@ -554,9 +613,9 @@
       var resp = await readAPI("/api/select", params);
       var ids = (resp && resp.ids) || [];
       ids.forEach(function (id) { set.add(id); });
-      // 选中的消息可能不在当前页，把计数说清楚，避免用户以为没生效
       var loaded = realMsgs().filter(function (m) { return set.has(m.id); }).length;
       renderChat();
+      scrollToFirstSelected();
       renderTimeRow();
       var msg = "已选中 " + set.size + " 条";
       if (ids.length && loaded < ids.length) msg += "（其中 " + (ids.length - loaded) + " 条未在当前页，已计入）";
@@ -684,6 +743,7 @@
     st.msgs[sid] = res.items.slice();
     st.hasMore = res.hasMore;
     st.nextBefore = res.nextBefore;
+    if (typeof res.total === "number") st.total[sid] = res.total;
     st.loading = false;
     renderChat();
     renderTimeRow();
@@ -713,6 +773,7 @@
     if (res.items.length) st.msgs[sid] = res.items.concat(st.msgs[sid]);
     st.hasMore = res.hasMore;
     st.nextBefore = res.nextBefore;
+    if (typeof res.total === "number") st.total[sid] = res.total;
     st.loading = false;
     st.pageError = false;
     renderChat();
@@ -1208,6 +1269,9 @@
         // 「生成总结」按钮的文字。原来只调 renderResult/renderSessions，
         // 于是 toast 说"已选 1886 条"、界面上却还是 0 条、生成按钮还是灰的。
         renderChat();
+        // 选中的多在上方（未读通常是较早的消息），把视图带过去，
+        // 否则用户只看到计数变了、聊天区没动静。
+        scrollToFirstSelected();
         renderResult();
         renderSessions();
         // 未读可能不在当前页，说明白避免用户以为没选上
@@ -1232,37 +1296,14 @@
     document.querySelector("#pickPane .qa-row").addEventListener("click", function (e) {
       var b = e.target.closest("[data-qa]");
       if (!b) return;
-      var set = selSet();
+      // 只剩下"清空"。「全选」已移除：它一次选上万条，实际用来生成总结
+      // 既超出模型上下文、又不便于核对，价值不如按时间/未读精确选。
       if (b.dataset.qa === "none") {
-        set.clear();
+        selSet().clear();
+        delete st.range[st.current];
         renderChat(); renderTimeRow();
         toast("已清空");
-        return;
       }
-      // 「全选」也走服务端：realMsgs() 只有已加载的几十条，
-      // 靠它"全选"等于只选了看得到的那些（实测某群 267 条 vs 全部上万条）。
-      (async function () {
-        if (!snapshot) {
-          realMsgs().forEach(function (m) { if (m.kind !== "system") set.add(m.id); });
-          renderChat(); renderTimeRow();
-          toast("已选 " + set.size + " 条");
-          return;
-        }
-        toast("正在全选…");
-        try {
-          set.clear();
-          var params = new URLSearchParams({ session: st.current });
-          var resp = await readAPI("/api/select", params);
-          var ids = (resp && resp.ids) || [];
-          ids.forEach(function (id) { set.add(id); });
-          renderChat(); renderTimeRow();
-          var msg = "已选 " + set.size + " 条";
-          if (resp && resp.capped) msg += "（已截断到上限）";
-          toast(msg);
-        } catch (err) {
-          toast("全选失败：" + err.message);
-        }
-      })();
     });
 
     $("resTog").addEventListener("click", function () { setCollapsed(!st.collapsed); });

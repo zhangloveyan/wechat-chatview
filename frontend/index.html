@@ -121,14 +121,12 @@
 
           <div class="stat-row">
             <div class="sr-l"><b id="selCount">0</b><span>条已选</span></div>
-            <div class="sr-r" id="statSub">共 0 条</div>
+            <div class="qa-row">
+              <button class="qa-btn" data-qa="none">清空</button>
+              <button class="qa-btn" id="exportBtn" title="把选中的消息导出为 Markdown">导出 md</button>
+            </div>
           </div>
-
-          <div class="qa-row">
-            <button class="qa-btn" data-qa="all">全选</button>
-            <button class="qa-btn" data-qa="none">清空</button>
-            <button class="qa-btn" id="exportBtn" title="把选中的消息导出为 Markdown">导出 md</button>
-          </div>
+          <div class="stat-sub" id="statSub">共 0 条</div>
 
           <button class="btn-primary" id="genBtn" disabled>请先选择消息</button>
 
