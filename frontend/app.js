@@ -565,7 +565,7 @@
     tog.innerHTML = st.collapsed ? "展开 ▾" : "收起 ▴";
 
     if (!rec && streamText == null) {
-      $("resBody").innerHTML = '<div class="empty"><div>这个群还没有总结</div><div style="font-size:9.5px">勾选消息后点上方生成</div></div>';
+      $("resBody").innerHTML = '<div class="empty"><div>这个群还没有总结</div><div style="font-size:var(--fs-sm)">勾选消息后点上方生成</div></div>';
       $("resBody").hidden = st.collapsed;
       $("resMeta").hidden = true;
       $("resFoot").hidden = true;
@@ -690,7 +690,7 @@
   function renderHist() {
     var list = st.results.filter(function (r) { return r.sid === st.current; });
     if (!list.length) {
-      $("histBody").innerHTML = '<div class="load-hint" style="padding:34px 0;line-height:1.9">这个群还没有总结<br><span style="font-size:9.5px">在「选择」里勾选消息后生成</span></div>';
+      $("histBody").innerHTML = '<div class="load-hint" style="padding:34px 0;line-height:1.9">这个群还没有总结<br><span style="font-size:var(--fs-sm)">在「选择」里勾选消息后生成</span></div>';
       return;
     }
     var openId = st.histOpen;
@@ -718,7 +718,7 @@
     if (st.ptab === "tasks") { renderTasks(); return; }
     if (st.detail) { renderDetail(); return; }
     if (!st.results.length) {
-      $("summaryBody").innerHTML = '<div class="load-hint" style="padding:50px 0;line-height:1.9">还没有生成结果<br><span style="font-size:9.5px">在右侧勾选消息后点击生成</span></div>';
+      $("summaryBody").innerHTML = '<div class="load-hint" style="padding:50px 0;line-height:1.9">还没有生成结果<br><span style="font-size:var(--fs-sm)">在右侧勾选消息后点击生成</span></div>';
       return;
     }
     var html = '<div class="sum-toolbar"><input class="sum-search" id="sumQ" placeholder="搜索会话名或日期">' +
@@ -759,7 +759,7 @@
 
   function renderTasks() {
     var html = '<div class="sum-toolbar"><span class="sum-hint">定时任务按全局管理，一条任务可覆盖多个会话</span>' +
-      '<button class="ghost" id="newTask" style="margin-left:auto;height:26px;font-size:10.5px">+ 新建任务</button></div>';
+      '<button class="ghost" id="newTask" style="margin-left:auto;height:30px;font-size:var(--fs-md)">+ 新建任务</button></div>';
     if (!st.tasks.length) {
       html += '<div class="load-hint" style="padding:30px 0">暂无定时任务</div>';
     }

@@ -3,19 +3,21 @@
    而聊天气泡正文只有 13px —— 主内容和次要信息的差距没拉开，看着整体偏小。
 
    现在归到 7 级。要整体调大小只改下面这几个数字，不用再翻 100 多处。
-   这一版把每档都提了 1~2px，同时把主次差距拉开（正文 13→15，标签 9→10）。
 
-   2xs  10px   徽章、极小的角标
-   xs   11px   时间、副标题、元信息
-   sm   12px   按钮、提示、次要正文
-   md   13.5px 会话名、条目名
-   lg   15px   聊天气泡正文（主内容，最重要）
-   xl   15.5px 页面/会话标题
-   2xl  18px   统计数字、大图标
+   原则：同一层级在三栏（左列表 / 中聊天 / 右操作）里用同一个值，
+   否则把右侧调大之后左侧会显得弱，来回打架。
+
+   2xs  12px   极小的角标、徽章上的数字
+   xs   12.5px 时间、发送者、辅助元信息
+   sm   13px   会话预览、副标题、结论小标题
+   md   14px   会话名、按钮、结果正文（主力字号）
+   lg   15px   聊天气泡正文、侧栏名字（主内容，最重要）
+   xl   15.5px 会话标题、页面标题
+   2xl  20px   统计数字、大图标
 */
 :root{
-  --fs-2xs:10px; --fs-xs:11px; --fs-sm:12px; --fs-md:13.5px;
-  --fs-lg:15px; --fs-xl:15.5px; --fs-2xl:18px;
+  --fs-2xs:12px; --fs-xs:12.5px; --fs-sm:13px; --fs-md:14px;
+  --fs-lg:15px; --fs-xl:15.5px; --fs-2xl:20px;
 }
 
 /* ---------- 变量 ---------- */
@@ -95,7 +97,7 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .badge-sum{font-size:var(--fs-2xs);color:var(--accent-ink);background:var(--accent-soft);border-radius:4px;padding:0 4px;line-height:14px;border:1px solid var(--accent-line)}
 .badge-tag{font-size:var(--fs-2xs);line-height:13px;padding:0 3px;border-radius:3px;border:1px solid var(--line-strong);color:var(--text-3);white-space:nowrap;flex:0 0 auto}
 
-.sb-foot{flex:0 0 32px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px;font-size:var(--fs-2xs);color:var(--text-3);border-top:1px solid var(--line)}
+.sb-foot{flex:0 0 32px;display:flex;align-items:center;justify-content:space-between;gap:8px;padding:0 12px;font-size:var(--fs-xs);color:var(--text-3);border-top:1px solid var(--line)}
 
 .avatar{width:36px;height:36px;flex:0 0 36px;border-radius:9px;display:grid;place-items:center;font-size:var(--fs-md);font-weight:600;color:#fff;overflow:hidden;position:relative;letter-spacing:.3px}
 .avatar.sm{width:32px;height:32px;flex-basis:32px;font-size:var(--fs-sm);border-radius:8px}
@@ -236,13 +238,11 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 /* ============ 右侧操作区 ============ */
 .splitter{flex:0 0 5px;cursor:col-resize;position:relative;z-index:5}
 .splitter:hover,.splitter.drag{background:var(--accent-line)}
-/* 右侧操作面板单独提一档字号。
-   这里放的是操作控件（时间筛选、统计、按钮、结果标题、正文），
-   都是要盯着看的内容，比聊天区的辅助信息更需要清晰。
-   用作用域覆盖变量，不动全局阶梯 —— 聊天气泡的尺寸不受影响。 */
-.ops{flex:0 0 396px;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden;min-width:340px;position:relative;
-  --fs-2xs:11.5px; --fs-xs:12.5px; --fs-sm:13.5px; --fs-md:14.5px; --fs-lg:15px; --fs-xl:15.5px;
-}
+/* 右侧操作面板不再单独覆盖字号。
+   之前为了让右侧清楚，在这里把变量提了一档，结果左侧和中间显得弱、
+   三栏不协调。现在全局阶梯已经统一到同一节奏，这层覆盖反而会造成
+   右侧比别处大一档，所以去掉 —— 三栏用同一套变量。 */
+.ops{flex:0 0 396px;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden;min-width:340px;position:relative}
 
 .ops-head{flex:0 0 54px;display:flex;align-items:center;gap:8px;padding:0 8px 0 12px;border-bottom:1px solid var(--line)}
 .tabs{display:flex;gap:2px;background:var(--chip);padding:3px;border-radius:8px;flex:1;max-width:200px}
@@ -259,7 +259,7 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .tbtn.placeholder{border-style:dashed}
 
 .stat-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
-.stat-row .sr-l b{font-size:20px;font-weight:600;color:var(--accent-ink)}
+.stat-row .sr-l b{font-size:var(--fs-2xl);font-weight:600;color:var(--accent-ink)}
 .stat-row .sr-l span{font-size:var(--fs-sm);color:var(--text-3);margin-left:3px}
 .stat-row .sr-r{font-size:var(--fs-xs);color:var(--text-3);text-align:right;line-height:1.4}
 
@@ -392,7 +392,7 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .task .t-s{font-size:var(--fs-2xs);color:var(--text-3);margin-top:3px;line-height:1.6}
 .task .t-sess{display:flex;gap:4px;flex-wrap:wrap;margin-top:5px}
 .task .t-act{display:flex;gap:6px;flex:0 0 auto;align-items:center;white-space:nowrap}
-.mini-btn{height:28px;padding:0 8px;border:1px solid var(--line);border-radius:6px;font-size:var(--fs-2xs);color:var(--text-2);background:var(--card);white-space:nowrap;flex:0 0 auto}
+.mini-btn{height:30px;padding:0 10px;border:1px solid var(--line);border-radius:6px;font-size:var(--fs-xs);color:var(--text-2);background:var(--card);white-space:nowrap;flex:0 0 auto}
 .mini-btn:hover{border-color:var(--accent-line);color:var(--accent-ink)}
 
 .set-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start}
