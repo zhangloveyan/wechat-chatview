@@ -698,7 +698,24 @@
       // 用 data-range 和 r.kind 对，不再靠按钮文字匹配 ——
       // 之前是 b.textContent === r.label，按钮文案一改（选未读→未读）就失效，
       // 表现为"选中了但按钮不亮"或"取消了按钮还亮"。
-      b.classList.toggle("on", !!(r && r.kind === b.dataset.range));
+      var kind = b.dataset.range;
+      var isCal = kind === "day";
+      // 「日期」按钮特殊：选中某一天后要把按钮文字换成那天的日期，
+      // 否则用户不知道现在筛的是哪一天（日历弹层已经关了）。
+      var active = !!(r && (r.kind === kind || (isCal && String(r.kind).indexOf("day-") === 0)));
+      b.classList.toggle("on", active);
+
+      if (isCal) {
+        var labelSpan = b.querySelector(".tbtn-label");
+        if (!labelSpan) return;
+        if (active && r.day) {
+          labelSpan.textContent = fmtMD(r.day);
+          b.title = "已选 " + fmtMD(r.day) + "，再点一次取消";
+        } else {
+          labelSpan.textContent = "日期";
+          b.title = "按日期筛选";
+        }
+      }
     });
   }
 
