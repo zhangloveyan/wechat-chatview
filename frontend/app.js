@@ -510,15 +510,18 @@
     updateStats();
   }
 
-  /* 选中一批消息后，把视图带到选中区域。
-     为什么不用 scrollIntoView({block:"center"})：群里常有单个视频/长图
-     占到 300~400px 高，居中第一条后屏幕里可能只看到那一条，其余选中项
-     全被挤出去，用户会以为"只选了一个"。
-     改成算选中区域的包围盒，滚到它的上边缘，让尽量多的选中项进视野。 */
-  function scrollToFirstSelected() {
+  /* 把视图带到选中区域。
+     之前"滚动不到位"的原因：
+     1) 用 behavior:"smooth"，而 renderChat 刚重建完 DOM，高度还在变
+        （图片/视频加载后撑开），目标位置算出来是旧的，滚到半路就停；
+     2) 只滚一次，DOM 高度变化后就偏了。
+     现在：先立刻滚（auto）到算好的位置，再用 rAF 校一次，
+     最后再等图加载完补一次 —— 三步保证到位。 */
+  async function scrollToSelectedRegion() {
     var body = $("chatBody");
     var sel = selSet();
     if (!sel.size) return;
+
     var rows = [];
     realMsgs().forEach(function (m) {
       if (!sel.has(m.id)) return;
@@ -527,11 +530,25 @@
     });
     if (!rows.length) return;
 
-    var bodyRect = body.getBoundingClientRect();
-    var firstTop = rows[0].getBoundingClientRect().top - bodyRect.top + body.scrollTop;
-    // 上边缘留 8px 余量，避免贴着边框看不清
-    body.scrollTo({ top: Math.max(0, firstTop - 8), behavior: "smooth" });
+    function targetTop() {
+      var bodyRect = body.getBoundingClientRect();
+      return Math.max(0, rows[0].getBoundingClientRect().top - bodyRect.top + body.scrollTop - 8);
+    }
+
+    // 1. 立刻到位（不用 smooth，避免和布局变化抢时序）
+    body.scrollTop = targetTop();
+
+    // 2. 下一帧校准（此时首屏图片可能已撑开，高度变了）
+    await new Promise(function (r) { requestAnimationFrame(function () { r(); }); });
+    body.scrollTop = targetTop();
+
+    // 3. 等图片/视频加载完再校准一次
+    await new Promise(function (r) { setTimeout(r, 350); });
+    body.scrollTop = targetTop();
   }
+
+  // 兼容旧调用点
+  function scrollToFirstSelected() { scrollToSelectedRegion(); }
 
   function updateStats() {
     var list = realMsgs();
@@ -559,9 +576,11 @@
   /* ================= 时间范围 ================= */
   function rangeOf(kind) {
     var now = Date.now();
-    if (kind === "today") return { from: todayStart(), to: now, label: "今日" };
-    if (kind === "yesterday") { var y = todayStart() - 86400000; return { from: y, to: todayStart() - 1, label: "昨日" }; }
-    if (kind === "3d") return { from: todayStart() - 2 * 86400000, to: now, label: "近三天" };
+    if (kind === "today") return { kind: "today", from: todayStart(), to: now, label: "今日" };
+    if (kind === "yesterday") { var y = todayStart() - 86400000; return { kind: "yesterday", from: y, to: todayStart() - 1, label: "昨日" }; }
+    if (kind === "3d") return { kind: "3d", from: todayStart() - 2 * 86400000, to: now, label: "近三天" };
+    // 「未读」也走同一套：它只是一个不同的取 id 来源，行为（选中/取消/滚动）完全一致
+    if (kind === "unread") return { kind: "unread", from: 0, to: now, label: "未读" };
     return null;
   }
   function rangeLabel(r) { return r.day ? fmtMD(r.day) : (r.label || fmtMD(r.from)); }
@@ -589,14 +608,16 @@
     }
   }
 
+  /* 统一的"按范围选中"：今日 / 昨日 / 近三天 / 未读 走同一条路。
+     以前「未读」是另一段独立代码，切过去不清 st.range，于是「今日」按钮
+     还亮着、选中数却被未读覆盖 —— 两个筛选器状态互相打架。
+     现在只认 st.range 一个来源：换范围就替换，点同一个范围就取消。 */
   async function applyRange(r) {
-    if (!r) return;
+    if (!r || !st.current) return;
 
-    /* 再点同一个范围 = 取消选中。
-       原来每次都 set.clear() 再重新填，结果一模一样，用户看着"点了没反应"。 */
+    // 再点同一个范围 = 取消选中
     var already = st.range[st.current];
-    var same = already && already.label === r.label && already.from === r.from && already.to === r.to;
-    if (same && selSet().size > 0) {
+    if (already && already.kind === r.kind && selSet().size > 0) {
       selSet().clear();
       delete st.range[st.current];
       renderChat();
@@ -606,51 +627,78 @@
     }
 
     st.range[st.current] = r;
-    var set = selSet();
-    set.clear();
+    selSet().clear();
     renderTimeRow();
 
-    if (!snapshot) {
-      realMsgs().forEach(function (m) {
-        if (m.kind === "system") return;
-        if (m.seq >= r.from && m.seq <= r.to) set.add(m.id);
-      });
-      renderChat();
+    // 取该范围的 id 列表
+    var ids = [];
+    try {
+      ids = await fetchRangeIds(r);
+    } catch (e) {
+      toast("筛选失败：" + e.message);
+      delete st.range[st.current];
       renderTimeRow();
-      toast("已选中 " + set.size + " 条");
+      return;
+    }
+    if (!ids.length) {
+      toast(r.kind === "unread" ? "这个聊天没有未读" : "该范围内没有消息");
+      delete st.range[st.current];
+      renderTimeRow();
+      renderChat();
       return;
     }
 
-    toast("正在筛选中…");
-    try {
-      var params = new URLSearchParams({
-        session: st.current,
-        since: String(Math.floor(r.from / 1000)),
-        until: String(Math.floor(r.to / 1000)),
-      });
-      var resp = await readAPI("/api/select", params);
-      var ids = (resp && resp.ids) || [];
-      ids.forEach(function (id) { set.add(id); });
-      // 选中的可能在更早的页里，先把它们翻出来，否则界面上一个高亮都没有
-      await loadUntilSelected();
-      var loaded = realMsgs().filter(function (m) { return set.has(m.id); }).length;
-      renderChat();
-      scrollToFirstSelected();
-      renderTimeRow();
-      var msg = "已选中 " + set.size + " 条";
-      if (ids.length && loaded < ids.length) msg += "（其中 " + (ids.length - loaded) + " 条更早，未显示）";
-      if (resp && resp.capped) msg += "，已截断到 " + ids.length + " 条";
-      toast(msg);
-    } catch (e) {
-      toast("筛选失败：" + e.message);
+    var set = selSet();
+    ids.forEach(function (id) { set.add(id); });
+
+    // 选中的可能在更早的页里，先翻出来，否则聊天区一个高亮都没有
+    await loadUntilSelected();
+    var loaded = realMsgs().filter(function (m) { return set.has(m.id); }).length;
+
+    renderChat();
+    renderTimeRow();
+    await scrollToSelectedRegion();
+
+    var msg = "已选中 " + set.size + " 条" + (r.kind === "unread" ? "未读" : "");
+    if (loaded < ids.length) msg += "（其中 " + (ids.length - loaded) + " 条更早，未显示）";
+    toast(msg);
+  }
+
+  /* 取某个范围对应的消息 id。未读走 /api/unread，时间范围走 /api/select。
+     两者都优先用服务端全量结果 —— 前端内存里只有最近 30 条。 */
+  async function fetchRangeIds(r) {
+    if (!snapshot) {
+      // 演示模式：只能在已加载的消息里筛
+      return realMsgs().filter(function (m) {
+        if (m.kind === "system") return false;
+        if (r.kind === "unread") return false;      // 演示模式没有未读
+        return m.seq >= r.from && m.seq <= r.to;
+      }).map(function (m) { return m.id; });
     }
+    if (r.kind === "unread") {
+      var resp = await fetch("/api/unread?session=" + encodeURIComponent(st.current),
+                             { cache: "no-store" });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      var d = await resp.json();
+      return ((d && d.items) || []).map(function (m) { return m.id; });
+    }
+    var params = new URLSearchParams({
+      session: st.current,
+      since: String(Math.floor(r.from / 1000)),
+      until: String(Math.floor(r.to / 1000)),
+    });
+    var res = await readAPI("/api/select", params);
+    return (res && res.ids) || [];
   }
 
   function renderTimeRow() {
     var r = st.range[st.current];
     var btns = document.querySelectorAll(".tbtn[data-range]");
     Array.prototype.forEach.call(btns, function (b) {
-      b.classList.toggle("on", !!(r && r.label === b.textContent.trim()));
+      // 用 data-range 和 r.kind 对，不再靠按钮文字匹配 ——
+      // 之前是 b.textContent === r.label，按钮文案一改（选未读→未读）就失效，
+      // 表现为"选中了但按钮不亮"或"取消了按钮还亮"。
+      b.classList.toggle("on", !!(r && r.kind === b.dataset.range));
     });
   }
 
@@ -978,7 +1026,10 @@
       if (dnode) {
         var p = dnode.dataset.day.split("-");
         var dayStart = new Date(+p[0], +p[1] - 1, +p[2]).getTime();
-        applyRange({ day: dayStart, from: dayStart, to: dayStart + 86400000 - 1 });
+        // kind 用 day-<日期>，这样「日期」按钮能正确高亮，也能二次点击取消
+        applyRange({ kind: "day-" + (p[0] + p[1] + p[2]), day: dayStart,
+                     from: dayStart, to: dayStart + 86400000 - 1,
+                     label: fmtMD(dayStart) });
         closeCal();
       }
     });
@@ -1267,45 +1318,9 @@
       if (!st.pageError && $("chatBody").scrollTop < 120) loadMore();
     });
 
-    $("unreadBtn").addEventListener("click", async function () {
-      if (!st.current) { toast("先选一个聊天"); return; }
-      var s = sessionById(st.current);
-      var count = s ? (s.unread || 0) : 0;
-      if (!count) { toast("这个聊天没有未读"); return; }
-      if (!snapshot) { toast("演示模式没有未读数据"); return; }
-      toast("正在取未读…");
-      try {
-        var resp = await fetch("/api/unread?session=" + encodeURIComponent(st.current), { cache: "no-store" });
-        if (!resp.ok) throw new Error("HTTP " + resp.status);
-        var d = await resp.json();
-        var items = (d && d.items) || [];
-        if (!items.length) { toast("没有未读消息"); return; }
-        var set = selSet();
-        // 和「今日/昨日/近三天」保持一致：换了筛选条件就先清空，
-        // 否则连续点两次会把上一批也留着，选中数越滚越大。
-        set.clear();
-        items.forEach(function (m) { set.add(m.id); });
-        // 未读常在更早的页里，先翻到能看见它们的位置，否则聊天区无高亮
-        await loadUntilSelected();
-        // 必须调 renderChat：它内部会 updateStats() 刷新「N 条已选」和
-        // 「生成总结」按钮的文字。原来只调 renderResult/renderSessions，
-        // 于是 toast 说"已选 1886 条"、界面上却还是 0 条、生成按钮还是灰的。
-        renderChat();
-        // 选中的多在上方（未读通常是较早的消息），把视图带过去，
-        // 否则用户只看到计数变了、聊天区没动静。
-        scrollToFirstSelected();
-        renderResult();
-        renderSessions();
-        // 未读可能不在当前页，说明白避免用户以为没选上
-        var loaded = realMsgs().filter(function (m) { return set.has(m.id); }).length;
-        var msg = "已选 " + items.length + " 条未读";
-        if (loaded < items.length) msg += "（其中 " + (items.length - loaded) + " 条未在当前页，已计入）";
-        toast(msg);
-      } catch (e) {
-        toast("取未读失败：" + e.message);
-      }
-    });
 
+    /* 四个筛选按钮（未读/今日/昨日/近三天/日期）共用一套逻辑：
+       都通过 data-range 找到对应的范围描述，再交给 applyRange。 */
     document.querySelector("#pickPane .time-row").addEventListener("click", function (e) {
       var b = e.target.closest("[data-range]");
       if (!b) return;
