@@ -518,3 +518,6 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .cf-btn.danger{background:#e24b4a;border-color:#e24b4a;color:#fff}
 .cf-btn.danger:hover{background:#d43f3e;border-color:#d43f3e;color:#fff}
 .cf-btn.danger:focus-visible{outline:2px solid rgba(226,75,74,.45);outline-offset:2px}
+
+/* 生成中的按钮：文字变浅、光标等待，明确告诉用户"别点了" */
+.btn-primary.busy{opacity:.72;cursor:progress;box-shadow:none}

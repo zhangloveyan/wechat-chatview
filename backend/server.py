@@ -957,16 +957,34 @@ class Viewer:
             with closing(sqlite3.connect(f"file:{path}?mode=ro&immutable=1", uri=True)) as db:
                 db.row_factory = sqlite3.Row
                 with self.lock:
+                    # 草稿要从 SessionDraft 表读，不能用 SessionTable.draft。
+                    # 后者是旧版本遗留的冗余字段，微信现在既不维护也不清理：
+                    # 实测 13 条"草稿"全是残留（有一条只是一个顿号'、'），
+                    # 而真正的 SessionDraft 表是 0 行 —— 用户根本没有草稿。
+                    # 读废弃字段的结果就是把脏数据当草稿显示，界面上出现
+                    # "[草稿] [图片]"这种假信息。
+                    drafts: dict[str, str] = {}
+                    try:
+                        for drow in db.execute(
+                                "SELECT username,draft_data FROM SessionDraft "
+                                "WHERE draft_data IS NOT NULL"):
+                            raw = unpack_text(drow["draft_data"])
+                            if raw:
+                                drafts[drow["username"]] = raw
+                    except sqlite3.Error:
+                        pass    # 老版本没有这张表，当作无草稿
+
                     for row in db.execute(
-                            "SELECT username,unread_count,summary,draft,last_timestamp,sort_timestamp,"
+                            "SELECT username,unread_count,summary,last_timestamp,sort_timestamp,"
                             "last_sender_display_name,last_msg_type,last_msg_sub_type FROM SessionTable"):
                         if not row["username"]:
                             continue
-                        sessions[row["username"]] = self._session_item(
-                            row["username"], row["summary"], row["unread_count"] or 0,
+                        u = row["username"]
+                        sessions[u] = self._session_item(
+                            u, row["summary"], row["unread_count"] or 0,
                             (row["last_timestamp"] or 0) * 1000,
                             row["summary"] or "", row["sort_timestamp"] or 0,
-                            row["draft"] or "", row["last_sender_display_name"] or "")
+                            drafts.get(u, ""), row["last_sender_display_name"] or "")
         self.sessions = sessions
 
     def _session_item(self, username, summary, unread, last_ms, last_text, sort_ts, draft, sender):

@@ -37,6 +37,7 @@
     collapsed: LS.get("chatview.resultcollapsed", "0") === "1",
     currentResult: {},
     genTimer: null,
+    generating: false,   // 生成中：防重复点击 + 让 UI 显示忙碌态
     pollTimer: null,
     sessionStatus: "loading"
   };
@@ -1275,11 +1276,21 @@
 
   async function doGenerate() {
     if (!st.current) return;
-    var built = await buildPayload();
-    if (!built.items.length) { toast("过滤后没有可发送的内容"); return; }
 
-    setCollapsed(false);
-    renderResult("");
+    /* 防重复点击：生成要走网络 + 打字机动画，耗时几秒，
+       期间再点会并发发多次请求、每次都 archiveResult 写一条结果，
+       最后得到一堆重复记录。用 st.generating 整个流程互斥。 */
+    if (st.generating) { toast("正在生成，请稍候…"); return; }
+    st.generating = true;
+    setGenBtnBusy(true);
+    var handedOff = false;
+
+    try {
+      var built = await buildPayload();
+      if (!built.items.length) { toast("过滤后没有可发送的内容"); return; }
+
+      setCollapsed(false);
+      renderResult("");
 
     var txt;
     if (snapshot) {
@@ -1307,18 +1318,47 @@
       txt = localFallback(built.items);
     }
 
-    var plain = String(txt).replace(/<[^>]+>/g, "");
-    var i = 0;
-    clearInterval(st.genTimer);
-    st.genTimer = setInterval(function () {
-      i += 4;
-      if (i >= plain.length) {
-        clearInterval(st.genTimer);
-        archiveResult(built, plain);
-        return;
+      var plain = String(txt).replace(/<[^>]+>/g, "");
+      var i = 0;
+      clearInterval(st.genTimer);
+      // handedOff 表示"打字机接管了收尾工作"，此时 finally 不该解锁
+      handedOff = true;
+      st.genTimer = setInterval(function () {
+        i += 4;
+        if (i >= plain.length) {
+          clearInterval(st.genTimer);
+          st.genTimer = null;
+          archiveResult(built, plain);
+          // 打字机跑完才算真正结束，这时再解锁
+          st.generating = false;
+          setGenBtnBusy(false);
+          return;
+        }
+        renderResult(plain.slice(0, i));
+      }, 14);
+    } finally {
+      // 只有"没交给打字机"的路径（提前 return 或抛错）才在这里解锁，
+      // 否则会在动画刚开始时就把按钮恢复可点。
+      if (!handedOff) {
+        st.generating = false;
+        setGenBtnBusy(false);
       }
-      renderResult(plain.slice(0, i));
-    }, 14);
+    }
+  }
+
+  /* 生成中把按钮变成不可点的「生成中…」，
+     让"不能重复点"这件事在界面上也看得出来，而不只是点了没反应。 */
+  function setGenBtnBusy(busy) {
+    var b = $("genBtn");
+    if (!b) return;
+    b.classList.toggle("busy", !!busy);
+    if (busy) {
+      b.disabled = true;
+      b.textContent = "生成中…";
+    } else {
+      b.disabled = selSet().size === 0;
+      b.textContent = selSet().size === 0 ? "请先选择消息" : "生成总结 · " + selSet().size + " 条";
+    }
   }
 
   function localFallback(items) {
