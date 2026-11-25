@@ -571,6 +571,24 @@
      绝大多数不在内存里，用户必须一路往上滑才能选中——这就是"不滑就选不了"。
      改成问服务端要该范围的 id（/api/select，只回 id 不回正文）。
      演示模式（snapshot=false）没有后端，退回内存筛选。 */
+  /* 把消息加载到"能看见选中的那批"为止。
+     为什么需要：页面只加载最近 28~30 条，而"昨日"选中的 53 条可能全在更早的页里
+     —— 用户看到"已选 53 条"但聊天区一个高亮都没有，会以为没选中。
+     这里向后翻页，直到某条选中消息进入已加载范围（最多 30 页，约 900 条，防止卡死）。 */
+  async function loadUntilSelected() {
+    var sid = st.current;
+    if (!sid) return;
+    var sel = selSet();
+    if (!sel.size) return;
+    for (var i = 0; i < 30; i++) {
+      var hit = realMsgs().some(function (m) { return sel.has(m.id); });
+      if (hit) return;
+      if (!st.hasMore || st.loading) return;
+      await loadMore();
+      if (st.current !== sid) return;
+    }
+  }
+
   async function applyRange(r) {
     if (!r) return;
 
@@ -613,12 +631,14 @@
       var resp = await readAPI("/api/select", params);
       var ids = (resp && resp.ids) || [];
       ids.forEach(function (id) { set.add(id); });
+      // 选中的可能在更早的页里，先把它们翻出来，否则界面上一个高亮都没有
+      await loadUntilSelected();
       var loaded = realMsgs().filter(function (m) { return set.has(m.id); }).length;
       renderChat();
       scrollToFirstSelected();
       renderTimeRow();
       var msg = "已选中 " + set.size + " 条";
-      if (ids.length && loaded < ids.length) msg += "（其中 " + (ids.length - loaded) + " 条未在当前页，已计入）";
+      if (ids.length && loaded < ids.length) msg += "（其中 " + (ids.length - loaded) + " 条更早，未显示）";
       if (resp && resp.capped) msg += "，已截断到 " + ids.length + " 条";
       toast(msg);
     } catch (e) {
@@ -1265,6 +1285,8 @@
         // 否则连续点两次会把上一批也留着，选中数越滚越大。
         set.clear();
         items.forEach(function (m) { set.add(m.id); });
+        // 未读常在更早的页里，先翻到能看见它们的位置，否则聊天区无高亮
+        await loadUntilSelected();
         // 必须调 renderChat：它内部会 updateStats() 刷新「N 条已选」和
         // 「生成总结」按钮的文字。原来只调 renderResult/renderSessions，
         // 于是 toast 说"已选 1886 条"、界面上却还是 0 条、生成按钮还是灰的。

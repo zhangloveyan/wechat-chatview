@@ -101,6 +101,24 @@ IMAGE_MAGICS = (
 )
 _MISS = object()   # image 缓存的"未命中"哨兵（None 是合法值，表示确认不可用）
 
+def _stamp_assets(page: str) -> str:
+    """给 index.html 里的 css/js 加 ?v=<mtime> 版本号。
+
+    没有版本号时浏览器会按 ETag/Last-Modified 缓存，改完前端刷新页面
+    看到的还是旧代码，很容易被当成"改了没生效"。这里用文件修改时间做戳，
+    文件一改 URL 就变，浏览器必然重新拉。
+    """
+    def repl(m):
+        attr, name = m.group(1), m.group(2)
+        try:
+            ver = int((WEB / name).stat().st_mtime)
+        except OSError:
+            return m.group(0)
+        return f'{attr}="{name}?v={ver}"'
+
+    return re.sub(r'(href|src)="([\w.-]+\.(?:css|js))"', repl, page)
+
+
 def _extra_sub(buf: bytes | None) -> str:
     """从 hardlink 的 extra_buffer（protobuf）里取子目录名。
 
@@ -1472,7 +1490,13 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
     def index():
         page = (WEB / "index.html").read_text(encoding="utf-8")
         page = page.replace("<body>", '<body data-source="snapshot">', 1)
-        return HTMLResponse(page, headers=PRIVATE_HEADERS)
+        # 给静态资源加内容哈希，避免浏览器拿旧的 app.js/style.css。
+        # 之前没有版本号，每次改前端都要用户手动强刷（Ctrl+F5）才生效，
+        # 否则界面上跑的还是上一版代码 —— 表现为"改了但没变化"，
+        # 极容易误判成没修好。
+        page = _stamp_assets(page)
+        return HTMLResponse(page, headers={**PRIVATE_HEADERS,
+                                          "Cache-Control": "no-store"})
 
     @app.get("/favicon.ico")
     def favicon():
