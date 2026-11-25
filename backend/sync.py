@@ -312,14 +312,25 @@ class Syncer:
                     # 原来两种情况都返回 complete=False 逼出重解，而重解又把 applied
                     # 设回 32，于是每轮都重解一次（实测 745 次）。
                     aligned = old_applied <= 32
-                    explained = main_changed or complete or aligned
+                    # 关键补充：`complete=False` 不等于"数据一定会错"。
+                    # _recover_tail 返回 False 只说明"旧游标处的帧已不是旧世代"，
+                    # 而 checkpoint 恰好会把旧世代**全部已提交页回写主库**，
+                    # 包括我们消费过的那些。所以只要我们记下了自写页号（st.pages），
+                    # 就能从主库把它们重读回来，这条路径本身是完整的。
+                    #
+                    # 实测微信 checkpoint 频率是 10~30 秒一次，complete=False 占 92%，
+                    # 若一律整库重解，等于每半分钟重解 76MB —— 整夜 929 次、读盘 20+MB/s。
+                    # 只要 pages 非空，重读这几页（实测 6~8 页）就够了。
+                    pages_ok = bool(st.pages)
+                    explained = main_changed or complete or aligned or pages_ok
                     st.note = f"checkpoint 换世代，补读 {recovered} 帧 + 重读 {held} 页"
                     self._event(st, "generation", delta=delta, pages=held, refreshed=True,
                                 recovered=recovered, complete=complete,
-                                aligned=aligned, rebuiltBefore=st.just_rebuilt,
+                                aligned=aligned, pagesOk=pages_ok,
+                                rebuiltBefore=st.just_rebuilt,
                                 srcSize=src_stat.st_size)
-                    if not complete and not aligned:
-                        # 真异常：消费过帧，但旧尾巴已被新世代覆盖，无法证明没漏
+                    if not complete and not aligned and not pages_ok:
+                        # 真无法兜底：既没补到尾巴，也没有可重读的自写页
                         st.note = "checkpoint 换世代，旧尾巴无法确认"
                         explained = False
                 else:
