@@ -757,11 +757,74 @@
   function askDeleteResult(rid) {
     var rec = st.results.find(function (r) { return r.id === rid; });
     if (!rec) { toast("找不到这条结果"); return; }
-    var name = rec.name || "这条总结";
-    var when = (rec.date || "") + " " + (rec.hm || "");
-    var ok = window.confirm("确定删除这条总结吗？\n\n" + name + "\n" + when + " · " + rec.count + " 条\n\n删除后无法恢复。");
-    if (!ok) return;
-    deleteResult(rid);
+    showConfirm({
+      title: "删除这条总结？",
+      lines: [
+        rec.name || "这条总结",
+        (rec.date || "") + " " + (rec.hm || "") + " · " + rec.count + " 条",
+      ],
+      note: "删除后无法恢复。",
+      okText: "删除",
+      onOk: function () { deleteResult(rid); }
+    });
+  }
+
+  /* 通用确认弹窗。
+     原来是 window.confirm —— 样式跟整个界面完全不搭（系统灰框、英文按钮、
+     标题正文挤成一坨），而且不能改文案颜色。这里自绘一个：
+     遮罩 + 卡片 + 危险色确认按钮，ESC / 点遮罩 / 取消 都能关。 */
+  function showConfirm(opts) {
+    var old = document.getElementById("cfMask");
+    if (old) old.remove();
+
+    var mask = document.createElement("div");
+    mask.id = "cfMask";
+    mask.className = "cf-mask";
+    mask.innerHTML =
+      '<div class="cf-card" role="dialog" aria-modal="true">' +
+        '<div class="cf-title">' + esc(opts.title || "确认操作") + "</div>" +
+        '<div class="cf-body">' +
+          (opts.lines || []).map(function (t, i) {
+            return '<div class="' + (i === 0 ? "cf-name" : "cf-meta") + '">' + esc(t) + "</div>";
+          }).join("") +
+          (opts.note ? '<div class="cf-note">' + esc(opts.note) + "</div>" : "") +
+        "</div>" +
+        '<div class="cf-acts">' +
+          '<button class="cf-btn" data-cf="cancel">取消</button>' +
+          '<button class="cf-btn danger" data-cf="ok">' + esc(opts.okText || "确定") + "</button>" +
+        "</div>" +
+      "</div>";
+
+    document.body.appendChild(mask);
+    // 下一帧加 in 类，触发淡入（直接加会和 append 同一帧，动画不生效）
+    requestAnimationFrame(function () { mask.classList.add("in"); });
+
+    var prevFocus = document.activeElement;
+    var okBtn = mask.querySelector('[data-cf="ok"]');
+    if (okBtn) okBtn.focus();
+
+    function close(after) {
+      mask.classList.remove("in");
+      document.removeEventListener("keydown", onKey);
+      setTimeout(function () {
+        mask.remove();
+        if (prevFocus && prevFocus.focus) { try { prevFocus.focus(); } catch (e) {} }
+        if (after) after();
+      }, 140);
+    }
+    function onKey(e) {
+      if (e.key === "Escape") { e.preventDefault(); close(null); }
+      if (e.key === "Enter" && document.activeElement === okBtn) { e.preventDefault(); close(opts.onOk); }
+    }
+    document.addEventListener("keydown", onKey);
+
+    mask.addEventListener("click", function (e) {
+      if (e.target === mask) { close(null); return; }   // 点遮罩关闭
+      var b = e.target.closest("[data-cf]");
+      if (!b) return;
+      if (b.dataset.cf === "cancel") { close(null); return; }
+      close(opts.onOk);
+    });
   }
 
   async function deleteResult(rid) {
@@ -1216,7 +1279,6 @@
     if (!built.items.length) { toast("过滤后没有可发送的内容"); return; }
 
     setCollapsed(false);
-    $("resFoot").hidden = true;
     renderResult("");
 
     var txt;

@@ -278,11 +278,14 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 /* 结果卡片的标题行操作：复制 / 删除。
    三处（最近一次结果、历史、汇总中心）共用，位置和样式保持一致。
    折叠时也显示，不用展开就能直接复制或删掉。 */
-.res-acts{display:flex;gap:4px;align-items:center;flex:0 0 auto;margin-left:auto}
-.res-act{height:24px;padding:0 8px;border:1px solid var(--line);border-radius:6px;
-  font-size:var(--fs-2xs);color:var(--text-2);background:var(--card);white-space:nowrap;transition:all .12s}
-.res-act:hover{border-color:var(--accent-line);color:var(--accent-ink)}
-.res-act.danger:hover{border-color:var(--danger, #e24b4a);color:var(--danger, #e24b4a);background:var(--danger-soft, #fcebeb)}
+.res-acts{display:flex;gap:5px;align-items:center;flex:0 0 auto;margin-left:auto}
+.res-act{height:26px;padding:0 10px;border:1px solid var(--line);border-radius:7px;
+  font-size:var(--fs-2xs);color:var(--text-2);background:var(--card);
+  white-space:nowrap;transition:border-color .12s,color .12s,background .12s;
+  display:inline-flex;align-items:center}
+.res-act:hover{border-color:var(--accent-line);color:var(--accent-ink);background:var(--accent-soft)}
+.res-act.danger:hover{border-color:#e24b4a;color:#c0392b;background:#fcebeb}
+[data-theme="dark"] .res-act.danger:hover{border-color:#e04b4b;color:#ff8a8a;background:rgba(224,75,75,.14)}
 
 .res-title{font-size:var(--fs-md);font-weight:500;color:var(--text-2);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .res-tog{font-size:var(--fs-xs);color:var(--text-3);display:inline-flex;align-items:center;gap:3px;padding:2px 4px;border-radius:5px;flex:0 0 auto}
@@ -299,25 +302,45 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .res-foot .ghost{flex:1}
 .empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;color:var(--text-3);font-size:var(--fs-sm);text-align:center;line-height:1.7}
 
-/* 历史 */
-.hitem{display:block;padding:8px 9px;border:1px solid var(--line);border-radius:8px;background:var(--card);cursor:pointer;margin-bottom:5px;transition:border-color .12s}
-.hitem:hover{border-color:var(--accent-line)}
-.hitem.open{border-color:var(--accent-line);background:var(--panel)}
-.hitem-top{display:flex;gap:9px;align-items:flex-start}
+/* 历史 / 汇总中心的卡片。
+   结构：左（标题+元信息）  右（复制 删除 展开）
+   关键点：整行垂直居中，按钮和标题在同一视觉中线上。
+   原来 align-items:flex-start 让按钮贴顶，标题有两行时看着就是歪的。 */
+.hitem,.ritem{display:block;padding:11px 13px;border:1px solid var(--line);border-radius:10px;
+  background:var(--card);margin-bottom:6px;transition:border-color .12s,background .12s}
+.hitem:hover,.ritem:hover{border-color:var(--accent-line)}
+.hitem.open,.ritem.open{border-color:var(--accent-line);background:var(--panel)}
+
+/* 按钮对齐首行而不是整个文字块。
+   标题有两行（标题 + 元信息）时，若按整块居中，按钮会落在两行之间偏低，
+   看着像没对齐。改成 flex-start 后再给按钮加一点上边距，使它和标题的
+   视觉中线齐平（标题 14px 行高约 19px，按钮 26px，差 7px 取一半）。 */
+.hitem-top{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+.hitem-top .res-acts{margin-top:-2px}
+.hitem-top .h-x{margin-top:1px}
 .hitem .h-main{flex:1;min-width:0}
-.hitem .h-t{font-size:var(--fs-sm);font-weight:500;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
-.hitem .h-s{font-size:var(--fs-2xs);color:var(--text-3);margin-top:3px;display:flex;gap:7px;flex-wrap:wrap}
-.hitem .h-x{font-size:var(--fs-2xs);color:var(--text-3);flex:0 0 auto;white-space:nowrap}
-.h-expand{margin-top:8px;padding-top:8px;border-top:1px solid var(--line);font-size:var(--fs-sm);line-height:1.7;white-space:pre-wrap;word-break:break-word;cursor:default}
-.h-expand h4{margin:8px 0 3px;font-size:var(--fs-xs);color:var(--accent-ink);letter-spacing:.4px}
+.hitem .h-t{font-size:var(--fs-md);font-weight:500;line-height:1.35;
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.hitem .h-s{font-size:var(--fs-2xs);color:var(--text-3);margin-top:3px;
+  display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+
+/* 展开/收起：靠右，和按钮同一基线 */
+.hitem .h-x,.ritem .h-x{font-size:var(--fs-2xs);color:var(--text-3);flex:0 0 auto;
+  white-space:nowrap;display:inline-flex;align-items:center;gap:2px;padding:4px 6px;
+  border-radius:6px;transition:background .12s,color .12s}
+.hitem-top:hover .h-x,.ritem:hover .h-x{background:var(--chip);color:var(--text-2)}
+
+.h-expand{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);
+  font-size:var(--fs-md);line-height:1.75;white-space:pre-wrap;word-break:break-word;cursor:default}
+.h-expand h4{margin:10px 0 4px;font-size:var(--fs-sm);color:var(--accent-ink);letter-spacing:.3px}
 .h-expand h4:first-child{margin-top:0}
-.h-expand ul{margin:0;padding-left:13px}
+.h-expand ul{margin:0;padding-left:14px}
 .h-expand li{margin:2px 0}
-.h-expand .h-act{display:flex;gap:6px;margin-top:8px;padding-top:7px;border-top:1px solid var(--line)}
-.h-expand .h-act button{flex:1;height:28px;border:1px solid var(--line);border-radius:6px;font-size:var(--fs-xs);color:var(--text-2);background:var(--card)}
-.h-expand .h-act button:hover{border-color:var(--accent-line);color:var(--accent-ink)}
-.hgroup{font-size:var(--fs-2xs);color:var(--text-3);letter-spacing:.4px;margin:8px 0 4px;display:flex;align-items:center;gap:7px}
+
+.hgroup{font-size:var(--fs-2xs);color:var(--text-3);letter-spacing:.3px;
+  margin:12px 0 6px;display:flex;align-items:center;gap:8px}
 .hgroup:first-child{margin-top:0}
+.hgroup::after{content:"";flex:1;height:1px;background:var(--line)}
 .hgroup::after{content:"";flex:1;height:1px;background:var(--line)}
 .tag-sess{font-size:var(--fs-2xs);border:1px solid var(--line-strong);border-radius:4px;padding:0 5px;line-height:15px;color:var(--text-3);font-weight:400;white-space:nowrap}
 
@@ -466,3 +489,32 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
   .msg-body{max-width:78%}
   .back-btn{display:grid}
 }
+
+/* ---------- 确认弹窗 ----------
+   替代 window.confirm：系统弹窗的字体、按钮、间距都跟界面不搭，
+   而且没法控制危险操作的视觉提示。 */
+.cf-mask{position:fixed;inset:0;z-index:300;display:grid;place-items:center;
+  background:rgba(0,0,0,.34);opacity:0;transition:opacity .14s ease;
+  backdrop-filter:blur(1.5px)}
+[data-theme="dark"] .cf-mask{background:rgba(0,0,0,.58)}
+.cf-mask.in{opacity:1}
+.cf-card{width:min(392px,90vw);background:var(--panel);border-radius:14px;
+  box-shadow:var(--shadow-pop);padding:20px 20px 16px;
+  transform:translateY(6px) scale(.985);transition:transform .16s cubic-bezier(.2,.9,.3,1)}
+.cf-mask.in .cf-card{transform:none}
+.cf-title{font-size:var(--fs-lg);font-weight:500;color:var(--text);margin-bottom:12px}
+.cf-body{font-size:var(--fs-sm);line-height:1.65;color:var(--text-2)}
+.cf-name{font-size:var(--fs-md);color:var(--text);font-weight:500;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-bottom:3px}
+.cf-meta{font-size:var(--fs-2xs);color:var(--text-3)}
+.cf-note{margin-top:12px;padding:8px 10px;border-radius:8px;
+  background:var(--chip);color:var(--text-3);font-size:var(--fs-2xs);line-height:1.5}
+.cf-acts{display:flex;gap:8px;justify-content:flex-end;margin-top:18px}
+.cf-btn{height:34px;padding:0 16px;border:1px solid var(--line-strong);border-radius:9px;
+  font-size:var(--fs-sm);color:var(--text-2);background:var(--card);
+  transition:border-color .12s,color .12s,background .12s,transform .06s}
+.cf-btn:hover{border-color:var(--accent-line);color:var(--accent-ink)}
+.cf-btn:active{transform:scale(.98)}
+.cf-btn.danger{background:#e24b4a;border-color:#e24b4a;color:#fff}
+.cf-btn.danger:hover{background:#d43f3e;border-color:#d43f3e;color:#fff}
+.cf-btn.danger:focus-visible{outline:2px solid rgba(226,75,74,.45);outline-offset:2px}
