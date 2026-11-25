@@ -1155,6 +1155,10 @@
         // 否则连续点两次会把上一批也留着，选中数越滚越大。
         set.clear();
         items.forEach(function (m) { set.add(m.id); });
+        // 必须调 renderChat：它内部会 updateStats() 刷新「N 条已选」和
+        // 「生成总结」按钮的文字。原来只调 renderResult/renderSessions，
+        // 于是 toast 说"已选 1886 条"、界面上却还是 0 条、生成按钮还是灰的。
+        renderChat();
         renderResult();
         renderSessions();
         // 未读可能不在当前页，说明白避免用户以为没选上
@@ -1180,10 +1184,36 @@
       var b = e.target.closest("[data-qa]");
       if (!b) return;
       var set = selSet();
-      if (b.dataset.qa === "none") set.clear();
-      if (b.dataset.qa === "all") realMsgs().forEach(function (m) { if (m.kind !== "system") set.add(m.id); });
-      renderChat(); renderTimeRow();
-      toast(b.dataset.qa === "none" ? "已清空" : "已选 " + set.size + " 条");
+      if (b.dataset.qa === "none") {
+        set.clear();
+        renderChat(); renderTimeRow();
+        toast("已清空");
+        return;
+      }
+      // 「全选」也走服务端：realMsgs() 只有已加载的几十条，
+      // 靠它"全选"等于只选了看得到的那些（实测某群 267 条 vs 全部上万条）。
+      (async function () {
+        if (!snapshot) {
+          realMsgs().forEach(function (m) { if (m.kind !== "system") set.add(m.id); });
+          renderChat(); renderTimeRow();
+          toast("已选 " + set.size + " 条");
+          return;
+        }
+        toast("正在全选…");
+        try {
+          set.clear();
+          var params = new URLSearchParams({ session: st.current });
+          var resp = await readAPI("/api/select", params);
+          var ids = (resp && resp.ids) || [];
+          ids.forEach(function (id) { set.add(id); });
+          renderChat(); renderTimeRow();
+          var msg = "已选 " + set.size + " 条";
+          if (resp && resp.capped) msg += "（已截断到上限）";
+          toast(msg);
+        } catch (err) {
+          toast("全选失败：" + err.message);
+        }
+      })();
     });
 
     $("resTog").addEventListener("click", function () { setCollapsed(!st.collapsed); });
