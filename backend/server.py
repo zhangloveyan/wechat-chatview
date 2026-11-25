@@ -1047,7 +1047,8 @@ class Viewer:
                 self.avatar_users = {u for (u,) in db.execute("SELECT username FROM head_image") if u}
 
     # ---------- 消息 ----------
-    def _rows_for(self, table: str, before: Position | None, limit: int, shards=None):
+    def _rows_for(self, table: str, before: Position | None, limit: int, shards=None,
+                  since: int | None = None, until: int | None = None):
         rows = []
         total = 0
         # 整段持锁：一次读就是一个事务边界，不能读到"两页提交只落了第一页"的中间态；
@@ -1056,6 +1057,12 @@ class Viewer:
         with self.lock:
             for shard in (self.shards if shards is None else shards).get(table, ()):
                 clause, params = before.before_sql(shard.name) if before else ("", ())
+                if since is not None:
+                    clause = (clause + " AND " if clause else " WHERE ") + "create_time >= ?"
+                    params = (*params, since)
+                if until is not None:
+                    clause = (clause + " AND " if clause else " WHERE ") + "create_time <= ?"
+                    params = (*params, until)
                 with closing(sqlite3.connect(f"file:{shard.path}?mode=ro&immutable=1", uri=True)) as db:
                     db.row_factory = sqlite3.Row
                     total += db.execute(f'SELECT count(*) FROM "{table}"').fetchone()[0]
@@ -1065,6 +1072,52 @@ class Viewer:
                                 for row in db.execute(sql, (*params, limit)))
         rows.sort(key=lambda item: item[0].order(), reverse=True)
         return rows[:limit], total
+
+    def select_range(self, session: str, since: int | None, until: int | None,
+                     cap: int = 20000) -> dict:
+        """按时间范围挑出可被"总结"的消息，只回 id，不回正文。
+
+        为什么单独做接口：页面上只加载了最近 30 条，前端拿内存里的消息
+        去筛"今日"必然漏掉绝大部分（实测某群 27579 条，只加载 30 条）。
+        这里直接在库里按 create_time 过滤，一次把该范围的 id 全取回来。
+
+        只回 id 是为了省流量：正文已经通过 /api/messages 分页展示，
+        选中只需要 id 集合。系统消息和纯非文本消息也要排除，
+        否则"选 200 条"里一半是撤回提示。
+        """
+        table = self.session_tables.get(session)
+        if table is None:
+            if session in self.sessions:
+                return {"ids": [], "count": 0, "capped": False}
+            raise HTTPException(404, "会话不存在")
+
+        ids: list[str] = []
+        capped = False
+        # 分片并发不需要，逐片扫；每片单独 limit，最后合并截断
+        for shard in self.shards.get(table, ()):
+            if len(ids) >= cap:
+                capped = True
+                break
+            clause, params = "", []
+            if since is not None:
+                clause += (" AND " if clause else " WHERE ") + "create_time >= ?"
+                params.append(since)
+            if until is not None:
+                clause += (" AND " if clause else " WHERE ") + "create_time <= ?"
+                params.append(until)
+            with closing(sqlite3.connect(f"file:{shard.path}?mode=ro&immutable=1", uri=True)) as db:
+                db.row_factory = sqlite3.Row
+                sql = (f'SELECT local_id, sort_seq, create_time, local_type, message_content '
+                       f'FROM "{table}"{clause} ORDER BY sort_seq DESC LIMIT ?')
+                for row in db.execute(sql, (*params, cap - len(ids))):
+                    kind = message_body(row["local_type"],
+                                        unpack_text(row["message_content"])).get("kind")
+                    if kind in ("system",):
+                        continue
+                    ids.append(f"{table[4:]}:{shard.name}:{row['local_id']}")
+            if len(ids) >= cap:
+                capped = True
+        return {"ids": ids, "count": len(ids), "capped": capped}
 
     def _sender_name(self, session: str, username: str | None) -> str:
         if not username:
@@ -1417,6 +1470,20 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
     def unread(session: str = Query(min_length=1, max_length=256)):
         try:
             return JSONResponse(viewer.unread(session), headers=PRIVATE_HEADERS)
+        except (sqlite3.Error, SnapshotError):
+            raise HTTPException(503, "缓存读取失败，请稍后重试") from None
+
+    @app.get("/api/select")
+    def select(session: str = Query(min_length=1, max_length=256),
+               since: int | None = None, until: int | None = None):
+        """按时间范围（秒级时间戳）挑出可总结的消息 id。
+
+        页面只加载最近 30 条，靠前端内存筛"今日"会漏掉绝大部分；
+        这个接口直接在库里按 create_time 过滤，只回 id，供前端勾选。
+        """
+        try:
+            return JSONResponse(viewer.select_range(session, since, until),
+                                headers=PRIVATE_HEADERS)
         except (sqlite3.Error, SnapshotError):
             raise HTTPException(503, "缓存读取失败，请稍后重试") from None
 

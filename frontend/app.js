@@ -521,17 +521,50 @@
   }
   function rangeLabel(r) { return r.day ? fmtMD(r.day) : (r.label || fmtMD(r.from)); }
 
-  function applyRange(r) {
+  /* 按时间范围选中消息。
+     不能只遍历 realMsgs()：页面只加载最近 30 条，群里几千条今日消息
+     绝大多数不在内存里，用户必须一路往上滑才能选中——这就是"不滑就选不了"。
+     改成问服务端要该范围的 id（/api/select，只回 id 不回正文）。
+     演示模式（snapshot=false）没有后端，退回内存筛选。 */
+  async function applyRange(r) {
+    if (!r) return;
     st.range[st.current] = r;
     var set = selSet();
     set.clear();
-    realMsgs().forEach(function (m) {
-      if (m.kind === "system") return;
-      if (m.seq >= r.from && m.seq <= r.to) set.add(m.id);
-    });
-    renderChat();
     renderTimeRow();
-    toast("已选中 " + set.size + " 条");
+
+    if (!snapshot) {
+      realMsgs().forEach(function (m) {
+        if (m.kind === "system") return;
+        if (m.seq >= r.from && m.seq <= r.to) set.add(m.id);
+      });
+      renderChat();
+      renderTimeRow();
+      toast("已选中 " + set.size + " 条");
+      return;
+    }
+
+    toast("正在筛选中…");
+    try {
+      var params = new URLSearchParams({
+        session: st.current,
+        since: String(Math.floor(r.from / 1000)),
+        until: String(Math.floor(r.to / 1000)),
+      });
+      var resp = await readAPI("/api/select", params);
+      var ids = (resp && resp.ids) || [];
+      ids.forEach(function (id) { set.add(id); });
+      // 选中的消息可能不在当前页，把计数说清楚，避免用户以为没生效
+      var loaded = realMsgs().filter(function (m) { return set.has(m.id); }).length;
+      renderChat();
+      renderTimeRow();
+      var msg = "已选中 " + set.size + " 条";
+      if (ids.length && loaded < ids.length) msg += "（其中 " + (ids.length - loaded) + " 条未在当前页，已计入）";
+      if (resp && resp.capped) msg += "，已截断到 " + ids.length + " 条";
+      toast(msg);
+    } catch (e) {
+      toast("筛选失败：" + e.message);
+    }
   }
 
   function renderTimeRow() {
@@ -1118,10 +1151,17 @@
         var items = (d && d.items) || [];
         if (!items.length) { toast("没有未读消息"); return; }
         var set = selSet();
+        // 和「今日/昨日/近三天」保持一致：换了筛选条件就先清空，
+        // 否则连续点两次会把上一批也留着，选中数越滚越大。
+        set.clear();
         items.forEach(function (m) { set.add(m.id); });
         renderResult();
         renderSessions();
-        toast("已选 " + items.length + " 条未读");
+        // 未读可能不在当前页，说明白避免用户以为没选上
+        var loaded = realMsgs().filter(function (m) { return set.has(m.id); }).length;
+        var msg = "已选 " + items.length + " 条未读";
+        if (loaded < items.length) msg += "（其中 " + (items.length - loaded) + " 条未在当前页，已计入）";
+        toast(msg);
       } catch (e) {
         toast("取未读失败：" + e.message);
       }
