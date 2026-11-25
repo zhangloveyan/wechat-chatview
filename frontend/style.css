@@ -55,7 +55,7 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .main{flex:1;min-width:0;display:flex;position:relative}
 
 /* ============ 侧栏 ============ */
-.sidebar{width:268px;flex:0 0 268px;background:var(--sidebar);display:flex;flex-direction:column;border-right:1px solid var(--line)}
+.sidebar{width:320px;flex:0 0 320px;background:var(--sidebar);display:flex;flex-direction:column;border-right:1px solid var(--line)}
 .sb-head{padding:12px 12px 6px;display:flex;align-items:center;gap:9px}
 .sb-me{flex:1;min-width:0}
 .sb-name{font-size:var(--fs-lg);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -148,9 +148,28 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .msg-image{display:block;border-radius:9px;overflow:hidden;cursor:zoom-in;box-shadow:var(--shadow);background:var(--chip);line-height:0}
 .msg-image img{display:block;width:100%;height:100%;object-fit:cover}
 .msg-image svg{display:block}
-.msg-image.failed{cursor:default;min-height:70px}
+/* 图片不可用：统一成固定尺寸的占位。
+   原来失败态仍沿用 JS 算出的 width + aspect-ratio（跟着原图走），
+   于是竖图又窄又高、横图又宽又扁，一屏里大小不一很难看。
+   现在只要加载失败就压成同一个 200x120 的卡片，视觉整齐。 */
+.msg-image.failed{
+  cursor:default;
+  width:200px !important;
+  height:120px !important;
+  min-height:0;
+  aspect-ratio:auto !important;
+}
 .msg-image.failed img{display:none}
-.msg-image.failed .img-fallback{display:grid;place-items:center;min-height:70px;font-size:var(--fs-sm);color:var(--text-2);background:var(--chip)}
+.msg-image.failed .img-fallback{
+  display:flex;flex-direction:column;align-items:center;justify-content:center;gap:6px;
+  width:100%;height:100%;
+  font-size:var(--fs-sm);color:var(--text-3);background:var(--chip);
+}
+.msg-image.failed .img-fallback::before{
+  content:"";width:26px;height:22px;opacity:.5;
+  background:no-repeat center/contain
+    url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 20'%3E%3Crect x='1' y='1' width='22' height='18' rx='3' fill='none' stroke='%239aa0a8' stroke-width='1.5'/%3E%3Ccircle cx='8' cy='7.5' r='2' fill='%239aa0a8'/%3E%3Cpath d='M2 16l6-6 4 4 3-3 7 7' fill='none' stroke='%239aa0a8' stroke-width='1.5' stroke-linecap='round'/%3E%3C/svg%3E");
+}
 .img-fallback{display:none}
 
 /* 视频 */
@@ -217,46 +236,52 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 /* ============ 右侧操作区 ============ */
 .splitter{flex:0 0 5px;cursor:col-resize;position:relative;z-index:5}
 .splitter:hover,.splitter.drag{background:var(--accent-line)}
-.ops{flex:0 0 396px;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden;min-width:340px;position:relative}
+/* 右侧操作面板单独提一档字号。
+   这里放的是操作控件（时间筛选、统计、按钮、结果标题、正文），
+   都是要盯着看的内容，比聊天区的辅助信息更需要清晰。
+   用作用域覆盖变量，不动全局阶梯 —— 聊天气泡的尺寸不受影响。 */
+.ops{flex:0 0 396px;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden;min-width:340px;position:relative;
+  --fs-2xs:11.5px; --fs-xs:12.5px; --fs-sm:13.5px; --fs-md:14.5px; --fs-lg:15px; --fs-xl:15.5px;
+}
 
-.ops-head{flex:0 0 50px;display:flex;align-items:center;gap:8px;padding:0 8px 0 12px;border-bottom:1px solid var(--line)}
-.tabs{display:flex;gap:2px;background:var(--chip);padding:3px;border-radius:8px;flex:1;max-width:176px}
-.tab{flex:1;padding:6px 0;border-radius:6px;font-size:var(--fs-sm);color:var(--text-2);transition:background .12s,color .12s;text-align:center;white-space:nowrap}
+.ops-head{flex:0 0 54px;display:flex;align-items:center;gap:8px;padding:0 8px 0 12px;border-bottom:1px solid var(--line)}
+.tabs{display:flex;gap:2px;background:var(--chip);padding:3px;border-radius:8px;flex:1;max-width:200px}
+.tab{flex:1;padding:7px 0;border-radius:6px;font-size:var(--fs-sm);color:var(--text-2);transition:background .12s,color .12s;text-align:center;white-space:nowrap}
 .tab.on{background:var(--panel);color:var(--text);font-weight:500;box-shadow:var(--shadow)}
 
 .ops-body{flex:1;min-height:0;display:flex;flex-direction:column;padding:12px 14px;gap:9px;overflow-y:auto}
 .ops-body.scrollable{overflow-y:auto;display:block}
 
 .time-row{display:flex;gap:4px;flex-wrap:wrap}
-.tbtn{height:30px;padding:0 9px;border:1px solid var(--line);border-radius:7px;font-size:var(--fs-sm);color:var(--text-2);background:var(--card);white-space:nowrap;transition:all .12s;display:inline-flex;align-items:center;gap:4px}
+.tbtn{height:32px;padding:0 10px;border:1px solid var(--line);border-radius:7px;font-size:var(--fs-sm);color:var(--text-2);background:var(--card);white-space:nowrap;transition:all .12s;display:inline-flex;align-items:center;gap:4px}
 .tbtn:hover{border-color:var(--accent-line);color:var(--accent-ink)}
 .tbtn.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent-ink);font-weight:500}
 .tbtn.placeholder{border-style:dashed}
 
 .stat-row{display:flex;align-items:baseline;justify-content:space-between;gap:8px}
-.stat-row .sr-l b{font-size:var(--fs-2xl);font-weight:600;color:var(--accent-ink)}
-.stat-row .sr-l span{font-size:var(--fs-xs);color:var(--text-3);margin-left:3px}
-.stat-row .sr-r{font-size:var(--fs-2xs);color:var(--text-3);text-align:right;line-height:1.4}
+.stat-row .sr-l b{font-size:20px;font-weight:600;color:var(--accent-ink)}
+.stat-row .sr-l span{font-size:var(--fs-sm);color:var(--text-3);margin-left:3px}
+.stat-row .sr-r{font-size:var(--fs-xs);color:var(--text-3);text-align:right;line-height:1.4}
 
 .qa-row{display:flex;gap:4px}
-.qa-btn{height:28px;padding:0 10px;border:1px solid var(--line);border-radius:6px;font-size:var(--fs-xs);color:var(--text-2);background:var(--card)}
+.qa-btn{height:30px;padding:0 11px;border:1px solid var(--line);border-radius:6px;font-size:var(--fs-sm);color:var(--text-2);background:var(--card)}
 .qa-btn:hover{border-color:var(--accent-line);color:var(--accent-ink)}
 
-.btn-primary{height:38px;border-radius:8px;background:var(--accent);color:#fff;font-size:var(--fs-md);font-weight:600;letter-spacing:.2px;box-shadow:0 1px 3px rgba(7,193,96,.28);flex:0 0 auto}
+.btn-primary{height:40px;border-radius:8px;background:var(--accent);color:#fff;font-size:var(--fs-lg);font-weight:600;letter-spacing:.2px;box-shadow:0 1px 3px rgba(7,193,96,.28);flex:0 0 auto}
 .btn-primary:hover{filter:brightness(1.04)}
 .btn-primary:disabled{opacity:.45;box-shadow:none;cursor:not-allowed;filter:none}
 
 .res-sec{flex:0 0 auto;display:flex;flex-direction:column;border-top:1px solid var(--line);padding-top:9px;gap:7px}
 .res-head{display:flex;align-items:center;gap:6px;flex:0 0 auto}
-.res-title{font-size:var(--fs-sm);font-weight:500;color:var(--text-2);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.res-title{font-size:var(--fs-md);font-weight:500;color:var(--text-2);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .res-tog{font-size:var(--fs-xs);color:var(--text-3);display:inline-flex;align-items:center;gap:3px;padding:2px 4px;border-radius:5px;flex:0 0 auto}
 .res-tog:hover{background:var(--chip);color:var(--text-2)}
-.res-body{flex:0 0 auto;font-size:var(--fs-sm);line-height:1.7;white-space:pre-wrap;word-break:break-word;padding-right:2px}
-.res-body h4{margin:9px 0 4px;font-size:var(--fs-xs);color:var(--accent-ink);letter-spacing:.4px}
+.res-body{flex:0 0 auto;font-size:var(--fs-md);line-height:1.75;white-space:pre-wrap;word-break:break-word;padding-right:2px}
+.res-body h4{margin:11px 0 5px;font-size:var(--fs-sm);color:var(--accent-ink);letter-spacing:.4px}
 .res-body h4:first-child{margin-top:0}
 .res-body ul{margin:0;padding-left:14px}
 .res-body li{margin:2px 0}
-.res-meta-line{font-size:var(--fs-2xs);color:var(--text-3);flex:0 0 auto;margin-bottom:2px}
+.res-meta-line{font-size:var(--fs-xs);color:var(--text-3);flex:0 0 auto;margin-bottom:2px}
 .res-foot{display:flex;gap:6px;flex:0 0 auto}
 .ghost{height:30px;padding:0 10px;border:1px solid var(--line);border-radius:6px;font-size:var(--fs-xs);color:var(--text-2);background:var(--card)}
 .ghost:hover{border-color:var(--accent-line);color:var(--accent-ink)}
