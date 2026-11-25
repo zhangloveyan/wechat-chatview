@@ -845,7 +845,29 @@
     var startPad = new Date(y, mo, 1).getDay();
     var days = new Date(y, mo + 1, 0).getDate();
     var hasSet = {};
-    realMsgs().forEach(function (m) { hasSet[dayKey(m.seq)] = true; });
+    /* 哪些天有消息必须问服务端。原来遍历 realMsgs()（只有最近 30 条），
+       导致日历上只有"最近看过的那天"有圆点，翻上个月全是空白。 */
+    if (snapshot && st.current) {
+      var mFrom = new Date(y, mo, 1).getTime();
+      var mTo = new Date(y, mo + 1, 0, 23, 59, 59).getTime();
+      var p = new URLSearchParams({
+        session: st.current,
+        since: String(Math.floor(mFrom / 1000)),
+        until: String(Math.floor(mTo / 1000)),
+      });
+      readAPI("/api/activedays", p).then(function (r) {
+        var days = (r && r.days) || [];
+        days.forEach(function (k) { hasSet[k] = true; });
+        // 数据回来后再标一次圆点
+        days.forEach(function (k) {
+          var parts = k.split("-");
+          var cell = document.querySelector('.cal-d[data-day="' + k + '"]');
+          if (cell) cell.classList.add("has");
+        });
+      }).catch(function () {});
+    } else {
+      realMsgs().forEach(function (m) { hasSet[dayKey(m.seq)] = true; });
+    }
     var cells = "", i;
     for (i = 0; i < startPad; i++) cells += '<div class="cal-d off"></div>';
     var nowD = new Date();
@@ -882,11 +904,38 @@
   }
 
   /* ================= 生成 ================= */
-  function buildPayload() {
+  async function buildPayload() {
     var cfg = cfgOf(st.current);
     var sel = selSet();
     var out = [], dropped = { sys: 0, noise: 0, words: 0, non: 0 };
-    realMsgs().forEach(function (m) {
+
+    /* 取消息源：必须走接口，不能用 realMsgs()。
+       选中可能横跨几万条（"全选"能到 10369 条），而页面只加载最近 30 条，
+       拿内存里的数据去拼 prompt 会静默丢掉绝大部分 —— 用户以为总结的是全部，
+       实际只有几十条。演示模式没有后端时退回内存。 */
+    var source;
+    if (snapshot && sel.size) {
+      try {
+        var resp = await fetch("/api/messages/byids", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session: st.current, ids: Array.from(sel) }),
+        });
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        var d = await resp.json();
+        source = (d.items || []).map(function (raw) {
+          return normalizeMsg(raw, null);
+        }).filter(Boolean);
+      } catch (e) {
+        source = realMsgs().filter(function (m) { return sel.has(m.id); });
+        toast("取选中消息失败，改用当前页数据：" + e.message);
+      }
+    } else {
+      source = realMsgs().filter(function (m) { return sel.has(m.id); });
+    }
+
+    source.forEach(function (m) {
+      if (!m) return;
       if (!sel.has(m.id)) return;
       if (cfg.sys && m.kind === "system") { dropped.sys++; return; }
       if (cfg.non && NON_TEXT.indexOf(m.kind) >= 0) { dropped.non++; return; }
@@ -954,7 +1003,7 @@
 
   async function doGenerate() {
     if (!st.current) return;
-    var built = buildPayload();
+    var built = await buildPayload();
     if (!built.items.length) { toast("过滤后没有可发送的内容"); return; }
 
     setCollapsed(false);
@@ -1346,7 +1395,34 @@
     $("gSchedTime").addEventListener("change", function () { gcfg().schedTime = this.value; });
     $("cfTemp").addEventListener("input", function () { $("cfTempV").textContent = this.value; });
     $("cfProvider").addEventListener("change", applyPreset);
-    $("testBtn").addEventListener("click", function () { toast("需后端提供连通性测试接口"); });
+    /* 测试连通：真的打后端 /api/ai/test（发一句最短的话验证 key/url/model）。
+       原来这里只弹了一句"需后端提供接口"——接口其实一直都有，
+       是前端占位没接上，等于功能缺失。 */
+    $("testBtn").addEventListener("click", async function () {
+      var btn = $("testBtn");
+      var old = btn.textContent;
+      btn.disabled = true;
+      btn.textContent = "测试中…";
+      try {
+        var resp = await fetch("/api/ai/test", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: "{}",
+        });
+        var d = await resp.json().catch(function () { return {}; });
+        if (resp.ok && d && d.ok) {
+          toast("连接正常 · " + (d.model || "") + " · " + (d.ms || 0) + "ms");
+        } else {
+          var why = (d && (d.message || d.code)) || ("HTTP " + resp.status);
+          toast("连接失败：" + why);
+        }
+      } catch (e) {
+        toast("连接失败：" + e.message);
+      } finally {
+        btn.disabled = false;
+        btn.textContent = old;
+      }
+    });
     $("saveCfg").addEventListener("click", function () {
       var g = gcfg();
       g.sys = $("gSys").checked; g.noise = $("gNoise").checked;
@@ -1562,11 +1638,35 @@
     return L.join("\n");
   }
 
-  function exportMarkdown() {
+  async function exportMarkdown() {
     var sel = selSet();
     if (!sel.size) { toast("先选择要导出的消息"); return; }
-    var items = realMsgs().filter(function (m) { return sel.has(m.id); });
-    if (!items.length) { toast("选中的消息不在当前已加载范围"); return; }
+
+    /* 和生成总结同理：选中可能横跨几万条，页面只有最近 30 条。
+       原来直接 realMsgs().filter()，选中的消息只要不在当前页就会提示
+       "不在当前已加载范围"，等于导出功能对大多数选中无效。 */
+    var items;
+    if (snapshot) {
+      toast("正在取选中消息…");
+      try {
+        var resp = await fetch("/api/messages/byids", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ session: st.current, ids: Array.from(sel) }),
+        });
+        if (!resp.ok) throw new Error("HTTP " + resp.status);
+        var d = await resp.json();
+        items = (d.items || []).map(function (raw) {
+          return normalizeMsg(raw, null);
+        }).filter(Boolean);
+      } catch (e) {
+        toast("导出失败：" + e.message);
+        return;
+      }
+    } else {
+      items = realMsgs().filter(function (m) { return sel.has(m.id); });
+    }
+    if (!items.length) { toast("没有可导出的消息"); return; }
 
     var s = sessionById(st.current) || { name: "聊天记录" };
     var md = buildMarkdown(items, s);

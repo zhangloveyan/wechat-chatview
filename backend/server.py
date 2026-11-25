@@ -1119,6 +1119,69 @@ class Viewer:
                 capped = True
         return {"ids": ids, "count": len(ids), "capped": capped}
 
+    def active_days(self, session: str, since: int, until: int) -> dict:
+        """某段时间内哪些天有消息（供日历打点）。
+
+        原来日历是前端遍历已加载的 30 条算出来的，于是只有"最近看过的那天"
+        有圆点，翻到上个月全是空白。这里直接在库里 SELECT DISTINCT 日期。
+        """
+        table = self.session_tables.get(session)
+        if table is None:
+            return {"days": []}
+        seen: set[str] = set()
+        for shard in self.shards.get(table, ()):
+            with closing(sqlite3.connect(f"file:{shard.path}?mode=ro&immutable=1", uri=True)) as db:
+                sql = (f'SELECT DISTINCT create_time FROM "{table}" '
+                       f'WHERE create_time >= ? AND create_time <= ?')
+                for (ct,) in db.execute(sql, (since, until)):
+                    if ct:
+                        seen.add(time.strftime("%Y-%m-%d", time.localtime(ct)))
+        return {"days": sorted(seen)}
+
+    def messages_by_ids(self, session: str, ids: set[str], cap: int = 5000) -> dict:
+        """按 id 集合取消息正文，用于「生成总结」和「导出」。
+
+        为什么需要它：选中的消息可能分散在几万条里（比如"全选"选了 10369 条），
+        而页面只加载最近 30 条。前端如果拿内存里的消息去拼 prompt，会静默丢掉
+        绝大部分内容 —— 用户以为总结的是全部，实际只有几十条。
+        这里按 id 精确回库取，内容才完整。
+
+        id 形如 `{表哈希}:{分片名}:{local_id}`，按分片分组后一次性 IN 查询。
+        """
+        table = self.session_tables.get(session)
+        if table is None:
+            return {"items": [], "count": 0}
+
+        want: dict[str, set[int]] = defaultdict(set)   # 分片名 -> local_id 集合
+        for raw in ids:
+            parts = str(raw).split(":")
+            if len(parts) != 3:
+                continue
+            try:
+                want[parts[1]].add(int(parts[2]))
+            except ValueError:
+                continue
+
+        out = []
+        for shard in self.shards.get(table, ()):
+            local_ids = want.get(shard.name)
+            if not local_ids:
+                continue
+            with closing(sqlite3.connect(f"file:{shard.path}?mode=ro&immutable=1", uri=True)) as db:
+                db.row_factory = sqlite3.Row
+                marks = ",".join("?" * len(local_ids))
+                sql = (f'SELECT local_id,sort_seq,create_time,local_type,real_sender_id,message_content '
+                       f'FROM "{table}" WHERE local_id IN ({marks}) '
+                       f'ORDER BY sort_seq, local_id LIMIT ?')
+                for row in db.execute(sql, (*local_ids, cap - len(out))):
+                    pos = Position(row["sort_seq"], shard.name, row["local_id"])
+                    out.append(self._message_item(session, table, pos, row, shard))
+            if len(out) >= cap:
+                break
+
+        out.sort(key=lambda m: m.get("seq") or 0)
+        return {"items": out, "count": len(out)}
+
     def _sender_name(self, session: str, username: str | None) -> str:
         if not username:
             return "未知发送者"
@@ -1483,6 +1546,33 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         """
         try:
             return JSONResponse(viewer.select_range(session, since, until),
+                                headers=PRIVATE_HEADERS)
+        except (sqlite3.Error, SnapshotError):
+            raise HTTPException(503, "缓存读取失败，请稍后重试") from None
+
+    @app.get("/api/activedays")
+    def activedays(session: str = Query(min_length=1, max_length=256),
+                   since: int = 0, until: int = 0):
+        """日历打点：某段时间内哪些天有消息。"""
+        try:
+            return JSONResponse(viewer.active_days(session, since, until or 2 ** 31 - 1),
+                                headers=PRIVATE_HEADERS)
+        except (sqlite3.Error, SnapshotError):
+            raise HTTPException(503, "缓存读取失败，请稍后重试") from None
+
+    @app.post("/api/messages/byids")
+    def messages_by_ids(payload: dict):
+        """按 id 集合取消息正文：生成总结和导出用。
+
+        选中可能横跨几万条（"全选"上万条），而页面只有最近 30 条，
+        前端拿内存数据拼 prompt 会静默丢内容。这里按 id 回库精确取。
+        """
+        session = (payload or {}).get("session") or ""
+        ids = (payload or {}).get("ids") or []
+        if not session or not isinstance(ids, list):
+            raise HTTPException(400, "缺少 session 或 ids")
+        try:
+            return JSONResponse(viewer.messages_by_ids(session, set(map(str, ids))),
                                 headers=PRIVATE_HEADERS)
         except (sqlite3.Error, SnapshotError):
             raise HTTPException(503, "缓存读取失败，请稍后重试") from None
