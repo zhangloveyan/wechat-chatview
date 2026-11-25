@@ -99,6 +99,8 @@ IMAGE_MAGICS = (
     ("gif", b"GIF89a"),
     ("wxgf", b"wxgf"),
 )
+_MISS = object()   # image 缓存的"未命中"哨兵（None 是合法值，表示确认不可用）
+
 IMAGE_MIME = {"jpg": "image/jpeg", "png": "image/png", "wxgf": "image/jpeg", "gif": "image/gif",
               "bmp": "image/bmp", "bmff": "image/avif"}
 
@@ -661,6 +663,11 @@ class Viewer:
         self._contact_sig: tuple = ()
         self._hardlink_sig: tuple = ()
         self._image_mtime: dict[str, float] = {}
+        # 图片解码结果缓存：(md5, thumb) -> (mime, blob) 或 None（确认不可用）。
+        # 同一张图在页面上可能出现好几次，浏览器会各发一次请求；不缓存的话
+        # 每次都要遍历磁盘路径 + 解密 + 转码。None 也要缓存，否则"不在本地"
+        # 的图每次都会被重新扫一遍盘。
+        self._img_cache: dict[tuple[str, bool], tuple[str, bytes] | None] = {}
         self.avatar_users: set[str] = set()
         self._avatar_sig: tuple = ()
 
@@ -676,6 +683,9 @@ class Viewer:
             self._reload()
 
     def _reload(self) -> None:
+        # 每轮同步后清图片缓存：微信可能刚把某张图下载到本地，
+        # 之前缓存的 None（不可用）会一直挡着不让它显示。
+        self._img_cache.clear()
         shards = self._load_shards()
         tables: dict[str, list[Shard]] = defaultdict(list)
         source_names: dict[str, str] = {}
@@ -994,6 +1004,15 @@ class Viewer:
                 for chat, month, fname in self.images.get(md5, ())]
 
     def image_bytes(self, md5: str, thumb: bool) -> tuple[str, bytes] | None:
+        key = (md5, thumb)
+        hit = self._img_cache.get(key, _MISS)
+        if hit is not _MISS:
+            return hit
+        got = self._image_bytes_uncached(md5, thumb)
+        self._img_cache[key] = got
+        return got
+
+    def _image_bytes_uncached(self, md5: str, thumb: bool) -> tuple[str, bytes] | None:
         for path in self.image_paths(md5):
             target = path
             if thumb:

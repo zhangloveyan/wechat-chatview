@@ -99,8 +99,10 @@ class RequestLogger:
             return
 
         path = scope.get("path", "")
-        # 静态资源和轮询接口不值得记
-        quiet = path.startswith("/api/media/") or path in ("/api/status", "/api/health")
+        # 轮询/状态接口完全不记；媒体接口正常时不记，但出错了要记
+        # （图片 404 是排查"图片点不开"的关键线索，不能一并静音）
+        quiet = path in ("/api/status", "/api/health")
+        media = path.startswith("/api/media/")
 
         t0 = time.time()
         status = {"code": 0}
@@ -123,6 +125,8 @@ class RequestLogger:
                 if code >= 500:
                     self.log.error(f"{scope.get('method')} {path} → {code} ({ms}ms)")
                 elif code >= 400:
-                    self.log.warn(f"{scope.get('method')} {path} → {code} ({ms}ms)")
+                    q = scope.get("query_string", b"").decode("latin-1")
+                    tail = f"?{q}" if (media and q) else ""
+                    self.log.warn(f"{scope.get('method')} {path}{tail} → {code} ({ms}ms)")
                 elif ms >= self.slow_ms:
                     self.log(f"{scope.get('method')} {path} → {code} ({ms}ms) 慢")
