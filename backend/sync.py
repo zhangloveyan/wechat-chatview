@@ -33,6 +33,23 @@ WAL_MAGICS = (0x377F0682, 0x377F0683)
 ROOT = Path(__file__).resolve().parent.parent          # chatview/
 MCP = ROOT.parent                                      # .wechat_mcp/（微信数据目录的上级）
 EVENTS = ROOT / "runtime" / "logs" / "events.jsonl"    # 同步决策流水，一行一条
+_EVENTS_MAX = 10 * 1024 * 1024      # 单文件上限 10MB
+_EVENTS_KEEP = 3                    # 保留 3 份
+
+
+def _rotate(path: Path, keep: int) -> None:
+    """path → .1，.1 → .2 …，超出 keep 的删掉。"""
+    try:
+        oldest = path.with_name(path.name + f".{keep}")
+        if oldest.exists():
+            oldest.unlink()
+        for i in range(keep - 1, 0, -1):
+            src = path.with_name(path.name + f".{i}")
+            if src.exists():
+                src.replace(path.with_name(path.name + f".{i + 1}"))
+        path.replace(path.with_name(path.name + ".1"))
+    except OSError:
+        pass
 
 # 页面真正要用的库：会话、联系人、消息三个分片、公众号、语音、媒体索引、头像
 NEEDED = [
@@ -164,6 +181,10 @@ class Syncer:
         row = {"t": datetime.now().strftime("%m-%d %H:%M:%S"), "db": st.name, "ev": ev}
         row.update(kv)
         try:
+            # 同步事件一天能写几十万行，长期跑必须轮转，否则单文件涨到几百 MB。
+            # 超过 10MB 切成 .1/.2，保留 3 份。
+            if EVENTS.exists() and EVENTS.stat().st_size > _EVENTS_MAX:
+                _rotate(EVENTS, _EVENTS_KEEP)
             with open(EVENTS, "a", encoding="utf-8") as f:
                 f.write(json.dumps(row, ensure_ascii=False) + "\n")
         except OSError:

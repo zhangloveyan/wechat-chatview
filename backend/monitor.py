@@ -33,6 +33,8 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 LOGS = HERE.parent / "runtime" / "logs"     # 所有运行产物统一放这里
+_CSV_MAX = 10 * 1024 * 1024                 # metrics.csv 单文件上限 10MB
+_CSV_KEEP = 3                               # 保留 3 份（当前 + .1 + .2）
 FIELDS = [
     "ts", "time", "pid", "cpu_pct_core", "cpu_pct_machine", "rss_mb", "private_mb",
     "read_mbs", "write_kbs", "read_ops", "handles", "machine_cpu_pct",
@@ -248,6 +250,13 @@ class Sampler:
 
     # ---------- 落盘 ----------
     def _write(self, row: dict) -> None:
+        # 每 5 秒一行，一天约 2.4MB，长期跑会一直涨。超过 10MB 就轮转，
+        # 保留 3 份（当前 + .1 + .2），最多占 40MB。
+        try:
+            if self.csv_path.exists() and self.csv_path.stat().st_size > _CSV_MAX:
+                self._rotate_csv()
+        except OSError:
+            pass
         new = not self.csv_path.exists() or self.csv_path.stat().st_size == 0
         with open(self.csv_path, "a", newline="", encoding="utf-8") as f:
             w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
@@ -255,6 +264,20 @@ class Sampler:
                 w.writeheader()
             w.writerow({k: (round(v, 2) if isinstance(v, float) else v)
                         for k, v in row.items()})
+
+    def _rotate_csv(self) -> None:
+        """metrics.csv → .2，.1 → .2，当前 → .1。"""
+        try:
+            oldest = self.csv_path.with_name(self.csv_path.name + f".{_CSV_KEEP}")
+            if oldest.exists():
+                oldest.unlink()
+            for i in range(_CSV_KEEP - 1, 0, -1):
+                src = self.csv_path.with_name(self.csv_path.name + f".{i}")
+                if src.exists():
+                    src.replace(self.csv_path.with_name(self.csv_path.name + f".{i + 1}"))
+            self.csv_path.replace(self.csv_path.with_name(self.csv_path.name + ".1"))
+        except OSError:
+            pass
 
     def start(self) -> "Sampler":
         def loop():
