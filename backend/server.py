@@ -301,13 +301,88 @@ def xml_root(text: str):
 
 
 def system_text(text: str) -> str:
-    if not (text or "").lstrip().startswith("<"):
-        return text or "[系统消息]"
-    root = xml_root(text)
-    if root is None:
+    """把系统消息的 XML 变成人能读的一行。
+
+    要处理几种不同结构，之前只认 revokemsg/replacemsg，遇到
+    sysmsgtemplate（入群邀请、群公告、拍一拍等）就露馅了：
+    原样把 XML 吐给前端 —— 而且因为群聊里这类内容常带
+    `12345678@chatroom:\\n` 前缀，开头不是 '<'，会直接走第一个 return。
+
+    sysmsgtemplate 的结构是：template 里一段带 $占位符$ 的文本，
+    link_list 里给出每个占位符对应的成员（nickname）。把它们填回去即可。
+    """
+    raw = (text or "").strip()
+    if not raw:
         return "[系统消息]"
+
+    # 去掉群聊前缀（形如 `12345678@chatroom:` 或 `<wxid>:`），后面才是 XML
+    body = raw
+    if not body.lstrip().startswith("<"):
+        nl = body.find("\n")
+        head, rest = (body[:nl], body[nl + 1:]) if nl != -1 else ("", body)
+        if rest.lstrip().startswith("<"):
+            body = rest
+        elif head.strip():
+            # 前缀后面没有 XML，说明这条本来就是纯文本系统消息
+            return raw
+
+    if not body.lstrip().startswith("<"):
+        return raw
+
+    root = xml_root(body)
+    if root is None:
+        # 解不出 XML 又确实不是纯文本，退回纯文本而不是把 XML 抛给用户
+        plain = raw
+        if plain.lstrip().startswith("<"):
+            return "[系统消息]"
+        return plain
+
+    # 撤回消息
     reason = root.findtext("revokemsg/replacemsg") or root.findtext("replacemsg")
-    return reason or "[系统消息]"
+    if reason:
+        return reason
+
+    # 模板型系统消息（入群邀请、群公告、拍一拍…）
+    tmpl_node = root.find(".//template")
+    if tmpl_node is not None:
+        tmpl = (tmpl_node.text or "").strip()
+        if tmpl:
+            return _fill_template(root, tmpl)
+
+    # 其他：优先用 plain，其次给出兜底
+    plain = root.findtext(".//plain") or ""
+    plain = plain.strip()
+    if plain:
+        return plain
+    return "[系统消息]"
+
+
+def _fill_template(root, tmpl: str) -> str:
+    """把 template 里的 $name$ 占位符替换成 link_list 中对应的昵称。
+
+    同一占位符对应多个成员时用 separator（微信默认是「、」）连接。
+    """
+    sep = root.findtext(".//separator") or "、"
+    mapping: dict[str, str] = {}
+    for link in root.iter("link"):
+        key = link.get("name") or ""
+        if not key:
+            continue
+        names: list[str] = []
+        for member in link.iter("member"):
+            nick = (member.findtext("nickname") or "").strip()
+            if nick and nick not in names:
+                names.append(nick)
+        if names:
+            mapping[key] = sep.join(names)
+
+    out = tmpl
+    for key, val in mapping.items():
+        out = out.replace(f"${key}$", val)
+    # 清掉没被替换的占位符（例如 $history$、$others$ 这类可缺省的）
+    out = re.sub(r"\$[A-Za-z0-9_]+\$", "", out)
+    out = re.sub(r"[ \t]{2,}", " ", out).strip()
+    return out or "[系统消息]"
 
 
 def quoted_text(refer) -> str:
