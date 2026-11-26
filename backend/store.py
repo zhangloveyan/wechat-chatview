@@ -22,6 +22,7 @@ HERE = Path(__file__).resolve().parent
 DATA_DIR = HERE.parent / "runtime" / "data"
 RESULTS_PATH = DATA_DIR / "results.json"
 TASKS_PATH = DATA_DIR / "tasks.json"
+COLLAPSED_PATH = DATA_DIR / "collapsed.json"
 
 _LOCK = threading.RLock()
 
@@ -77,6 +78,29 @@ def delete_result(rid: str) -> bool:
 
 
 # ---------------------------------------------------------------- 定时任务
+# ---------- 折叠（用户手动标记"不看这条"的会话） ----------
+# 只影响界面显示：同步照常跑、定时任务照常总结（用户明确要求 B 方案）。
+# 存后端而不是 localStorage，这样换浏览器/换设备状态还在，
+# 定时任务将来要读也读得到。
+
+def list_collapsed() -> list[str]:
+    """折叠的会话 id 列表。"""
+    got = _read(COLLAPSED_PATH, [])
+    return [str(x) for x in got] if isinstance(got, list) else []
+
+
+def set_collapsed(sid: str, on: bool) -> list[str]:
+    """折叠 / 取消折叠一条会话，返回最新列表。"""
+    with _LOCK:
+        cur = list_collapsed()
+        if on and sid not in cur:
+            cur.append(sid)
+        elif not on and sid in cur:
+            cur.remove(sid)
+        _write(COLLAPSED_PATH, cur)
+        return cur
+
+
 def list_tasks() -> list[dict]:
     got = _read(TASKS_PATH, [])
     return got if isinstance(got, list) else []

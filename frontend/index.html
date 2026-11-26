@@ -45,7 +45,7 @@
       </button>
     </div>
 
-    <div class="sb-sec"><span>聊天</span><button class="hidden-chip" id="hiddenChip">已隐藏 0</button></div>
+    <div class="sb-sec"><span>聊天</span></div>
 
     <div class="search-wrap">
       <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">
@@ -55,6 +55,15 @@
     </div>
 
     <div class="sb-list" id="sbList" role="listbox" aria-label="会话列表"></div>
+
+    <button class="collapse-entry" id="collapseEntry">
+      <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="1.7">
+        <rect x="3" y="4" width="18" height="6" rx="1.6"/><path d="M3 14h18M3 20h12"/>
+      </svg>
+      <span class="ce-name">已折叠的聊天</span>
+      <span class="ce-badge" id="collapseUnread" hidden>0</span>
+      <span class="ce-count" id="collapseCount">0</span>
+    </button>
 
     <div class="sb-foot">
       <span id="footStat">—</span>
@@ -189,6 +198,15 @@
           </div>
         </div>
       </aside>
+    </section>
+
+    <section class="page" id="collapsedPage" hidden>
+      <header class="page-head">
+        <div class="page-title">已折叠的聊天</div>
+        <div class="page-sub">折叠只影响列表显示，同步和定时任务照常运行</div>
+        <button class="ghost" id="collapseBack">‹ 返回</button>
+      </header>
+      <div class="page-body"><div class="page-inner" id="collapsedBody"></div></div>
     </section>
 
     <section class="page" id="summaryPage" hidden>

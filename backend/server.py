@@ -1684,6 +1684,20 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
     def results_del(rid: str):
         return JSONResponse({"deleted": store.delete_result(rid)}, headers=PRIVATE_HEADERS)
 
+    @app.get("/api/collapsed")
+    def collapsed_get():
+        """折叠的会话 id 列表。只影响界面显示，不影响同步和定时任务。"""
+        return JSONResponse({"ids": store.list_collapsed()}, headers=PRIVATE_HEADERS)
+
+    @app.post("/api/collapsed")
+    def collapsed_toggle(payload: dict):
+        sid = str((payload or {}).get("session") or "")
+        if not sid:
+            raise HTTPException(400, "缺少 session")
+        on = bool((payload or {}).get("on"))
+        return JSONResponse({"ids": store.set_collapsed(sid, on)},
+                            headers=PRIVATE_HEADERS)
+
     @app.get("/api/tasks")
     def tasks_get():
         return JSONResponse({"items": store.list_tasks()}, headers=PRIVATE_HEADERS)

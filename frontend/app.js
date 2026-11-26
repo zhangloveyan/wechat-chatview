@@ -15,7 +15,8 @@
   var st = {
     self: snapshot ? { name: "我", username: "" } : (mock.self || { name: "我", username: "me" }),
     sessions: [],
-    hidden: [],
+    hidden: [],        // 非聊天对象（公众号/系统号），接口层过滤，不显示
+    collapsedIds: [],  // 用户手动折叠的会话 id（存后端，只影响列表显示）
     current: null,
     msgs: {},          // sid -> 已加载消息
     total: {},         // sid -> 该会话总消息数（来自 /api/messages 的 total）
@@ -250,7 +251,11 @@
       $("sbList").innerHTML = '<div class="load-hint" style="padding:20px 8px">会话加载失败 <button type="button" data-retry="sessions" style="text-decoration:underline">重试</button></div>';
       return;
     }
+    var collapsedSet = {};
+    st.collapsedIds.forEach(function (id) { collapsedSet[id] = 1; });
     var list = st.sessions.filter(function (s) {
+      // 折叠的不进主列表（但会话本身还在 st.sessions 里，折叠页要能拿到）
+      if (collapsedSet[s.id]) return false;
       return !q || (s.name + " " + (s.lastText || "")).toLowerCase().indexOf(q) >= 0;
     });
     if (!list.length) {
@@ -277,13 +282,129 @@
       }).join("");
     }
     $("footStat").textContent = st.sessions.length + " 个聊天" + (snapshot ? "" : " · 演示");
-    $("hiddenChip").textContent = "已隐藏 " + st.hidden.length;
+    renderCollapseEntry();
     $("navSumCount").textContent = st.results.length;
     if (st.current) {
       var openCnt = st.results.filter(function (r) { return r.sid === st.current; }).length;
       var tabHist = document.querySelector('.tab[data-tab="hist"]');
       if (tabHist) tabHist.textContent = "历史";
     }
+  }
+
+  /* ================= 折叠 =================
+     只影响列表显示：同步照常跑、定时任务照常总结（用户明确要求）。
+     状态存后端，换浏览器还在。 */
+
+  function collapsedSessions() {
+    var set = {};
+    st.collapsedIds.forEach(function (id) { set[id] = 1; });
+    return st.sessions.filter(function (s) { return set[s.id]; });
+  }
+
+  /* 侧栏底部的入口：折叠数 + 未读汇总。
+     折叠数为 0 时也显示（用户要求），只是没有未读徽章。 */
+  function renderCollapseEntry() {
+    var box = $("collapseEntry");
+    if (!box) return;
+    var list = collapsedSessions();
+    var unread = list.reduce(function (n, s) { return n + (s.unread || 0); }, 0);
+    $("collapseCount").textContent = list.length;
+    var badge = $("collapseUnread");
+    if (unread > 0) {
+      badge.hidden = false;
+      badge.textContent = unread > 99 ? "99+" : unread;
+    } else {
+      badge.hidden = true;
+    }
+  }
+
+  function renderCollapsedPage() {
+    var list = collapsedSessions();
+    var body = $("collapsedBody");
+    if (!list.length) {
+      body.innerHTML = '<div class="load-hint" style="padding:50px 0;line-height:1.9">' +
+        '还没有折叠任何聊天<br><span style="font-size:var(--fs-sm)">在会话上右键 → 折叠此聊天</span></div>';
+      return;
+    }
+    body.innerHTML = list.map(function (s) {
+      var un = s.unread || 0;
+      var mark = un > 0 ? '<span class="badge-unread">' + (un > 99 ? "99+" : un) + "</span>" : "";
+      var preview = s.draft ? s.draft : (s.lastText || "");
+      return '<div class="citem" data-sid="' + esc(s.id) + '">' +
+        avatarHTML(s.name, "", s.id, s.id, s.hasAvatar) +
+        '<div class="s-main">' +
+          '<div class="s-row"><div class="s-name">' + esc(s.name) + "</div>" +
+          '<div class="s-time">' + (s.lastTime ? fmtListTime(s.lastTime) : "") + "</div></div>" +
+          '<div class="s-row"><div class="s-prev">' + esc(preview) + "</div>" +
+          '<div class="s-meta">' + mark + "</div></div>" +
+        "</div></div>";
+    }).join("") +
+      '<div class="load-hint" style="padding:16px 0;font-size:var(--fs-2xs)">' +
+      "右键任意一项可以取消折叠</div>";
+  }
+
+  async function setSessionCollapsed(sid, on) {
+    if (!snapshot) {
+      st.collapsedIds = on ? st.collapsedIds.concat([sid]).filter(function (v, i, a) { return a.indexOf(v) === i; })
+                           : st.collapsedIds.filter(function (x) { return x !== sid; });
+      renderSessions();
+      if (st.view === "collapsed") renderCollapsedPage();
+      toast(on ? "已折叠" : "已取消折叠");
+      return;
+    }
+    try {
+      var resp = await fetch("/api/collapsed", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ session: sid, on: !!on }),
+      });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      var d = await resp.json();
+      st.collapsedIds = (d && d.ids) || [];
+      renderSessions();
+      if (st.view === "collapsed") renderCollapsedPage();
+      toast(on ? "已折叠" : "已取消折叠");
+    } catch (e) {
+      toast("操作失败：" + e.message);
+    }
+  }
+
+  /* 右键菜单：折叠 / 取消折叠。位置跟着鼠标，点别处就关。 */
+  function showCtxMenu(x, y, items) {
+    closeCtxMenu();
+    var m = document.createElement("div");
+    m.className = "ctx-menu";
+    m.id = "ctxMenu";
+    m.innerHTML = items.map(function (it, i) {
+      return '<button class="ctx-item" data-i="' + i + '">' + esc(it.label) + "</button>";
+    }).join("");
+    document.body.appendChild(m);
+    // 别超出窗口右边/下边
+    var r = m.getBoundingClientRect();
+    m.style.left = Math.min(x, window.innerWidth - r.width - 8) + "px";
+    m.style.top = Math.min(y, window.innerHeight - r.height - 8) + "px";
+    m.addEventListener("click", function (e) {
+      e.stopPropagation();          // 别让 document 的关闭监听抢先把菜单移除
+      var b = e.target.closest("[data-i]");
+      if (!b) return;
+      e.preventDefault();
+      var it = items[Number(b.dataset.i)];
+      // 先跑回调再关菜单：先 remove 菜单可能让事件处理提前中断
+      if (it && typeof it.run === "function") {
+        try { it.run(); } catch (err) { console.error("菜单项执行失败", err); }
+      }
+      closeCtxMenu();
+    });
+    // 用 setTimeout 而不是同步注册：当前这次右键事件还在冒泡，
+    // 同步注册会被它自己触发，菜单刚出来就关。
+    setTimeout(function () {
+      document.addEventListener("click", closeCtxMenu, { once: true });
+    }, 0);
+  }
+
+  function closeCtxMenu() {
+    var m = document.getElementById("ctxMenu");
+    if (m) m.remove();
   }
 
   function fmtListTime(ts) {
@@ -900,12 +1021,14 @@
   function setView(v) {
     st.view = v;
     $("workspace").hidden = v !== "chat";
+    $("collapsedPage").hidden = v !== "collapsed";
     $("summaryPage").hidden = v !== "summary";
     $("settingsPage").hidden = v !== "settings";
     $("navSummary").classList.toggle("on", v === "summary");
     $("navSettings").classList.toggle("on", v === "settings");
     if (v === "summary") renderSummary();
     if (v === "settings") fillGlobalCfg();
+    if (v === "collapsed") renderCollapsedPage();
     renderSessions();
   }
 
@@ -1441,8 +1564,46 @@
       if (n) selectSession(n.dataset.sid);
     });
     $("search").addEventListener("input", renderSessions);
-    $("hiddenChip").addEventListener("click", function () {
-      toast("已隐藏 " + st.hidden.length + " 个：公众号 / 服务号 / 系统号");
+    // 折叠入口：点进独立列表页（同微信）
+    $("collapseEntry").addEventListener("click", function () {
+      st.view = "collapsed";
+      $("workspace").hidden = true;
+      $("summaryPage").hidden = true;
+      $("settingsPage").hidden = true;
+      $("collapsedPage").hidden = false;
+      $("navSummary").classList.remove("on");
+      $("navSettings").classList.remove("on");
+      renderCollapsedPage();
+    });
+    $("collapseBack").addEventListener("click", function () {
+      setView("chat");
+    });
+
+    // 折叠页内：左键点开该会话，右键取消折叠
+    $("collapsedBody").addEventListener("click", function (e) {
+      var n = e.target.closest(".citem");
+      if (n) { selectSession(n.dataset.sid); setView("chat"); }
+    });
+    $("collapsedBody").addEventListener("contextmenu", function (e) {
+      var n = e.target.closest(".citem");
+      if (!n) return;
+      e.preventDefault();
+      var s = sessionById(n.dataset.sid);
+      showCtxMenu(e.clientX, e.clientY, [
+        { label: "打开聊天", run: function () { selectSession(n.dataset.sid); setView("chat"); } },
+        { label: "取消折叠", run: function () { setSessionCollapsed(n.dataset.sid, false); } },
+      ]);
+    });
+
+    // 主列表：右键折叠
+    $("sbList").addEventListener("contextmenu", function (e) {
+      var n = e.target.closest(".session");
+      if (!n) return;
+      e.preventDefault();
+      var sid = n.dataset.sid;
+      showCtxMenu(e.clientX, e.clientY, [
+        { label: "折叠此聊天", run: function () { setSessionCollapsed(sid, true); } },
+      ]);
     });
 
     document.querySelector(".ops-head .tabs").addEventListener("click", function (e) {
@@ -2079,6 +2240,16 @@
     st.sessions = result.sessions || [];
     st.hidden = result.hidden || [];
     st.sessionStatus = "ready";
+
+    // 折叠状态存后端，加载一次；失败就当没折叠，不影响主流程
+    if (snapshot) {
+      try {
+        var cd = await readAPI("/api/collapsed");
+        st.collapsedIds = (cd && cd.ids) || [];
+      } catch (e) {
+        st.collapsedIds = [];
+      }
+    }
 
     $("meAvatar").style.background = colorOf(st.self.username || st.self.name || "");
     $("meAvatar").innerHTML = "<span>" + esc(initials(st.self.name || "")) + "</span>" +
