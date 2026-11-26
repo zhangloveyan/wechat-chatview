@@ -584,3 +584,12 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 
 /* 入口展开态：变绿，一眼看出当前状态 */
 .collapse-entry.on{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent-ink)}
+
+/* ---------- 设置页：外观分段按钮 ---------- */
+.seg-row{display:flex;gap:6px}
+.seg{display:inline-flex;align-items:center;gap:6px;flex:1;justify-content:center;
+  height:32px;border:1px solid var(--line);border-radius:8px;background:var(--card);
+  font-size:var(--fs-sm);color:var(--text-2);
+  transition:border-color .12s,color .12s,background .12s}
+.seg:hover{border-color:var(--accent-line);color:var(--accent-ink)}
+.seg.on{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent-ink);font-weight:500}

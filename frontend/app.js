@@ -1031,6 +1031,14 @@
     if (name === "cfg") fillCfg();
   }
 
+  /* 设置页里高亮当前选中的主题按钮。 */
+  function markThemePick() {
+    var cur = document.documentElement.dataset.theme === "dark" ? "dark" : "light";
+    document.querySelectorAll("[data-theme-pick]").forEach(function (b) {
+      b.classList.toggle("on", b.dataset.themePick === cur);
+    });
+  }
+
   function setView(v) {
     st.view = v;
     $("workspace").hidden = v !== "chat";
@@ -1786,11 +1794,17 @@
       if (task) { task.on = t.checked; toast(task.name + (task.on ? " 已启用" : " 已暂停")); renderTasks(); }
     });
 
-    $("themeBtn").addEventListener("click", function () {
-      var n = document.documentElement.dataset.theme === "dark" ? "light" : "dark";
-      document.documentElement.dataset.theme = n;
-      LS.set("chatview.theme", n);
+    /* 外观切换从顶部的月亮图标移到设置页 —— 这是个很少改的偏好，
+       占着头部的黄金位置不值得。改成浅色/深色两个分段按钮。 */
+    document.querySelectorAll("[data-theme-pick]").forEach(function (b) {
+      b.addEventListener("click", function () {
+        var n = b.dataset.themePick;
+        document.documentElement.dataset.theme = n;
+        LS.set("chatview.theme", n);
+        markThemePick();
+      });
     });
+    markThemePick();
 
     $("jumpBtn").addEventListener("click", function () { $("chatBody").scrollTop = $("chatBody").scrollHeight; });
 
