@@ -22,18 +22,21 @@
 
 /* ---------- 变量 ---------- */
 :root{
-  --bg:#f2f3f5; --sidebar:#fbfbfc; --panel:#fff; --card:#fff;
-  /* 聊天区背景与"表面"色拆成两个：
-     --chat 只给聊天区（要纯白，让内容更亮）
-     --surface 给标题栏、输入框、文本域（保持浅灰，否则白底上输入框没边界） */
-  --chat:#ffffff; --surface:#f2f3f5;
+  --bg:#f2f3f5; --sidebar:#f3f4f6; --panel:#fff; --card:#fff;
+  /* 三栏层次（浅 → 深：右侧最亮、聊天区中间、左侧最沉）
+       右侧功能区 #ffffff  放操作和卡片，需要最亮的底
+       聊天区     #fafbfc  纯白太刺眼，加一点点灰
+       左侧列表   #f3f4f6  比聊天区更沉，让列表"退后"，突出中间内容
+     对方气泡比聊天区再深一档（#e9ecf0），否则和 #fafbfc 只差 12，会糊在一起。 */
+  --chat:#fafbfc; --surface:#f2f3f5;
   --chip:rgba(0,0,0,.05); --track:rgba(0,0,0,.18);
   --text:#17181a; --text-2:#656a72; --text-3:#9aa0a8;
   --line:rgba(0,0,0,.07); --line-strong:rgba(0,0,0,.14);
   --accent:#07c160; --accent-ink:#05864a; --accent-soft:rgba(7,193,96,.1); --accent-line:rgba(7,193,96,.38);
   --bubble-self:#95ec69; --bubble-self-ink:#17181a;
-  /* 对方气泡改成浅灰：白底 + 灰泡，比原来的"灰底白泡"层次更清楚 */
-  --bubble-other:#eef0f3; --bubble-other-ink:#17181a;
+  /* 对方气泡：聊天区是 #fafbfc，气泡要比它深一档才跳得出来。
+     用 #eef0f3 只差 12，几乎糊在一起；#e9ecf0 差 17，层次清楚。 */
+  --bubble-other:#e9ecf0; --bubble-other-ink:#17181a;
   --unread:#fa5151; --shadow:0 1px 2px rgba(0,0,0,.05);
   --shadow-lg:0 8px 28px rgba(0,0,0,.12); --shadow-pop:0 12px 34px rgba(0,0,0,.16);
 }
@@ -112,7 +115,9 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 /* ============ 聊天区 ============ */
 .workspace{flex:1;min-width:0;display:flex;overflow:hidden}
 .chat{flex:1;min-width:280px;display:flex;flex-direction:column;background:var(--chat);overflow:hidden}
-.chat-head{flex:0 0 52px;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--surface)}
+/* 标题栏跟聊天区同色，靠下边框分隔。
+   用 --surface(#f2f3f5) 会比聊天区(#fafbfc)更深，看着像凹进去一块。 */
+.chat-head{flex:0 0 52px;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--chat)}
 .ch-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .chat-title{font-size:var(--fs-xl);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chat-sub{font-size:var(--fs-xs);color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
