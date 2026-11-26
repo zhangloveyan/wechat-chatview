@@ -456,14 +456,9 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
    原来是 2 列自动排，第 3 行右边会空出一块（第 5 个卡片之后没内容）。
    改成显式两列后，左列 4 张卡片、右列 1 张大模型，不会留洞。 */
 .set-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start}
-/* 两列等高：让右列跟左列一样高，大模型卡片撑满，
-   否则右列只有一张卡、下面留一大块空白。 */
-.set-col{display:flex;flex-direction:column;gap:10px;min-width:0;align-self:stretch}
-/* 右列只有「大模型」一张卡，让它撑满整列高度，
-   「测试连通 / 保存」推到底部 —— 空白变成表单内部的呼吸空间，
-   不再是卡片下面一块死白。 */
-.set-col:last-child .set-card{flex:1 1 auto}
-.set-col:last-child .set-card .row{margin-top:auto}
+/* 两列各自按内容自然高度，顶部对齐、间距一致。
+   不做等高 —— 卡片被拉开会撑出一堆空白，反而难看。 */
+.set-col{display:flex;flex-direction:column;gap:10px;min-width:0;align-self:start}
 .set-card{border:1px solid var(--line);border-radius:9px;background:var(--card);padding:12px 13px;display:flex;flex-direction:column;gap:8px}
 .set-h{display:flex;align-items:center;justify-content:space-between;font-size:var(--fs-sm);font-weight:600}
 .set-h .hint{font-size:var(--fs-2xs);color:var(--text-3);font-weight:400}
