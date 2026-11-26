@@ -22,18 +22,24 @@
 
 /* ---------- 变量 ---------- */
 :root{
-  --bg:#f2f3f5; --sidebar:#fbfbfc; --chat:#f4f5f7; --panel:#fff; --card:#fff;
+  --bg:#f2f3f5; --sidebar:#fbfbfc; --panel:#fff; --card:#fff;
+  /* 聊天区背景与"表面"色拆成两个：
+     --chat 只给聊天区（要纯白，让内容更亮）
+     --surface 给标题栏、输入框、文本域（保持浅灰，否则白底上输入框没边界） */
+  --chat:#ffffff; --surface:#f2f3f5;
   --chip:rgba(0,0,0,.05); --track:rgba(0,0,0,.18);
   --text:#17181a; --text-2:#656a72; --text-3:#9aa0a8;
   --line:rgba(0,0,0,.07); --line-strong:rgba(0,0,0,.14);
   --accent:#07c160; --accent-ink:#05864a; --accent-soft:rgba(7,193,96,.1); --accent-line:rgba(7,193,96,.38);
   --bubble-self:#95ec69; --bubble-self-ink:#17181a;
-  --bubble-other:#fff; --bubble-other-ink:#17181a;
+  /* 对方气泡改成浅灰：白底 + 灰泡，比原来的"灰底白泡"层次更清楚 */
+  --bubble-other:#eef0f3; --bubble-other-ink:#17181a;
   --unread:#fa5151; --shadow:0 1px 2px rgba(0,0,0,.05);
   --shadow-lg:0 8px 28px rgba(0,0,0,.12); --shadow-pop:0 12px 34px rgba(0,0,0,.16);
 }
 [data-theme="dark"]{
-  --bg:#0e0f11; --sidebar:#17181b; --chat:#101113; --panel:#1a1b1e; --card:#212327;
+  --bg:#0e0f11; --sidebar:#17181b; --panel:#1a1b1e; --card:#212327;
+  --chat:#101113; --surface:#101113;
   --chip:rgba(255,255,255,.07); --track:rgba(255,255,255,.22);
   --text:#e7e8ea; --text-2:#989da5; --text-3:#6b7079;
   --line:rgba(255,255,255,.08); --line-strong:rgba(255,255,255,.16);
@@ -106,7 +112,7 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 /* ============ 聊天区 ============ */
 .workspace{flex:1;min-width:0;display:flex;overflow:hidden}
 .chat{flex:1;min-width:280px;display:flex;flex-direction:column;background:var(--chat);overflow:hidden}
-.chat-head{flex:0 0 52px;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--chat)}
+.chat-head{flex:0 0 52px;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--line);background:var(--surface)}
 .ch-text{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
 .chat-title{font-size:var(--fs-xl);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .chat-sub{font-size:var(--fs-xs);color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -364,11 +370,11 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .sw input:checked + i{background:var(--accent)}
 .sw input:checked + i::after{transform:translateX(10px)}
 
-.ta{width:100%;border:1px solid var(--line);border-radius:7px;padding:7px 8px;background:var(--chat);color:var(--text);font-size:var(--fs-sm);line-height:1.6;resize:vertical;outline:0;min-height:52px}
+.ta{width:100%;border:1px solid var(--line);border-radius:7px;padding:7px 8px;background:var(--surface);color:var(--text);font-size:var(--fs-sm);line-height:1.6;resize:vertical;outline:0;min-height:52px}
 .ta:focus{border-color:var(--accent-line)}
 .ta-hint{font-size:var(--fs-2xs);color:var(--text-3);line-height:1.5}
 .sched-row{display:flex;gap:5px}
-.inp{height:31px;border:1px solid var(--line);border-radius:6px;background:var(--chat);color:var(--text);font-size:var(--fs-sm);padding:0 7px;outline:0;flex:1;min-width:0}
+.inp{height:31px;border:1px solid var(--line);border-radius:6px;background:var(--surface);color:var(--text);font-size:var(--fs-sm);padding:0 7px;outline:0;flex:1;min-width:0}
 .inp:focus{border-color:var(--accent-line)}
 .inp.time{flex:0 0 66px;text-align:center}
 
