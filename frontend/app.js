@@ -17,6 +17,7 @@
     sessions: [],
     hidden: [],        // 非聊天对象（公众号/系统号），接口层过滤，不显示
     collapsedIds: [],  // 用户手动折叠的会话 id（存后端，只影响列表显示）
+    collapseOpen: false, // 折叠栏是否展开（刷新后回到收起）
     current: null,
     msgs: {},          // sid -> 已加载消息
     total: {},         // sid -> 该会话总消息数（来自 /api/messages 的 total）
@@ -309,6 +310,8 @@
     var list = collapsedSessions();
     var unread = list.reduce(function (n, s) { return n + (s.unread || 0); }, 0);
     $("collapseCount").textContent = list.length;
+    var cpCount = $("cpCount");
+    if (cpCount) cpCount.textContent = list.length;
     var badge = $("collapseUnread");
     if (unread > 0) {
       badge.hidden = false;
@@ -318,12 +321,22 @@
     }
   }
 
+  /* 展开/收起折叠栏：只管显隐 + 入口高亮，聊天区和右侧不动。 */
+  function applyCollapsePane() {
+    var pane = $("collapsePane");
+    if (!pane) return;
+    pane.hidden = !st.collapseOpen;
+    var entry = $("collapseEntry");
+    if (entry) entry.classList.toggle("on", !!st.collapseOpen);
+    if (st.collapseOpen) renderCollapsedPage();
+  }
+
   function renderCollapsedPage() {
     var list = collapsedSessions();
     var body = $("collapsedBody");
     if (!list.length) {
-      body.innerHTML = '<div class="load-hint" style="padding:50px 0;line-height:1.9">' +
-        '还没有折叠任何聊天<br><span style="font-size:var(--fs-sm)">在会话上右键 → 折叠此聊天</span></div>';
+      body.innerHTML = '<div class="load-hint" style="padding:24px 8px;line-height:1.8;font-size:var(--fs-sm)">' +
+        '还没有折叠<br><span style="font-size:var(--fs-2xs)">在会话上右键<br>→ 折叠此聊天</span></div>';
       return;
     }
     body.innerHTML = list.map(function (s) {
@@ -339,8 +352,8 @@
           '<div class="s-meta">' + mark + "</div></div>" +
         "</div></div>";
     }).join("") +
-      '<div class="load-hint" style="padding:16px 0;font-size:var(--fs-2xs)">' +
-      "右键任意一项可以取消折叠</div>";
+      '<div class="load-hint" style="padding:12px 8px;font-size:var(--fs-2xs);line-height:1.6">' +
+      "右键可取消折叠</div>";
   }
 
   async function setSessionCollapsed(sid, on) {
@@ -348,7 +361,7 @@
       st.collapsedIds = on ? st.collapsedIds.concat([sid]).filter(function (v, i, a) { return a.indexOf(v) === i; })
                            : st.collapsedIds.filter(function (x) { return x !== sid; });
       renderSessions();
-      if (st.view === "collapsed") renderCollapsedPage();
+      if (st.collapseOpen) renderCollapsedPage();
       toast(on ? "已折叠" : "已取消折叠");
       return;
     }
@@ -362,7 +375,7 @@
       var d = await resp.json();
       st.collapsedIds = (d && d.ids) || [];
       renderSessions();
-      if (st.view === "collapsed") renderCollapsedPage();
+      if (st.collapseOpen) renderCollapsedPage();
       toast(on ? "已折叠" : "已取消折叠");
     } catch (e) {
       toast("操作失败：" + e.message);
@@ -1021,14 +1034,12 @@
   function setView(v) {
     st.view = v;
     $("workspace").hidden = v !== "chat";
-    $("collapsedPage").hidden = v !== "collapsed";
     $("summaryPage").hidden = v !== "summary";
     $("settingsPage").hidden = v !== "settings";
     $("navSummary").classList.toggle("on", v === "summary");
     $("navSettings").classList.toggle("on", v === "settings");
     if (v === "summary") renderSummary();
     if (v === "settings") fillGlobalCfg();
-    if (v === "collapsed") renderCollapsedPage();
     renderSessions();
   }
 
@@ -1564,33 +1575,25 @@
       if (n) selectSession(n.dataset.sid);
     });
     $("search").addEventListener("input", renderSessions);
-    // 折叠入口：点进独立列表页（同微信）
+    /* 折叠入口：在群列表和聊天区之间展开/收起一栏。
+       不是切换页面 —— 聊天区和右侧功能区始终在，只是被挤窄一点。
+       展开状态不记住，刷新后回到收起（三栏）。 */
     $("collapseEntry").addEventListener("click", function () {
-      st.view = "collapsed";
-      $("workspace").hidden = true;
-      $("summaryPage").hidden = true;
-      $("settingsPage").hidden = true;
-      $("collapsedPage").hidden = false;
-      $("navSummary").classList.remove("on");
-      $("navSettings").classList.remove("on");
-      renderCollapsedPage();
-    });
-    $("collapseBack").addEventListener("click", function () {
-      setView("chat");
+      st.collapseOpen = !st.collapseOpen;
+      applyCollapsePane();
     });
 
-    // 折叠页内：左键点开该会话，右键取消折叠
+    // 折叠栏内：左键点开该会话，右键取消折叠
     $("collapsedBody").addEventListener("click", function (e) {
       var n = e.target.closest(".citem");
-      if (n) { selectSession(n.dataset.sid); setView("chat"); }
+      if (n) selectSession(n.dataset.sid);
     });
     $("collapsedBody").addEventListener("contextmenu", function (e) {
       var n = e.target.closest(".citem");
       if (!n) return;
       e.preventDefault();
-      var s = sessionById(n.dataset.sid);
       showCtxMenu(e.clientX, e.clientY, [
-        { label: "打开聊天", run: function () { selectSession(n.dataset.sid); setView("chat"); } },
+        { label: "打开聊天", run: function () { selectSession(n.dataset.sid); } },
         { label: "取消折叠", run: function () { setSessionCollapsed(n.dataset.sid, false); } },
       ]);
     });

@@ -74,6 +74,11 @@
   <div class="main">
 
     <section class="workspace" id="workspace">
+      <aside class="collapse-pane" id="collapsePane" hidden>
+        <div class="cp-head">已折叠<span class="cp-count" id="cpCount">0</span></div>
+        <div class="cp-body" id="collapsedBody"></div>
+      </aside>
+
       <main class="chat">
         <header class="chat-head">
           <button class="icon-btn back-btn" id="backBtn" aria-label="返回会话列表">
@@ -198,15 +203,6 @@
           </div>
         </div>
       </aside>
-    </section>
-
-    <section class="page" id="collapsedPage" hidden>
-      <header class="page-head">
-        <div class="page-title">已折叠的聊天</div>
-        <div class="page-sub">折叠只影响列表显示，同步和定时任务照常运行</div>
-        <button class="ghost" id="collapseBack">‹ 返回</button>
-      </header>
-      <div class="page-body"><div class="page-inner" id="collapsedBody"></div></div>
     </section>
 
     <section class="page" id="summaryPage" hidden>
