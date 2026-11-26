@@ -452,7 +452,19 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .mini-btn{height:30px;padding:0 10px;border:1px solid var(--line);border-radius:6px;font-size:var(--fs-xs);color:var(--text-2);background:var(--card);white-space:nowrap;flex:0 0 auto}
 .mini-btn:hover{border-color:var(--accent-line);color:var(--accent-ink)}
 
+/* 设置页：左右两列，各自纵向堆叠。
+   原来是 2 列自动排，第 3 行右边会空出一块（第 5 个卡片之后没内容）。
+   改成显式两列后，左列 4 张卡片、右列 1 张大模型，不会留洞。 */
 .set-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start}
+/* 两列等高：让右列跟左列一样高，大模型卡片撑满，
+   否则右列只有一张卡、下面留一大块空白。 */
+.set-col{display:flex;flex-direction:column;gap:10px;min-width:0;align-self:stretch}
+/* 右列两张卡（大模型 + 定时默认值）按内容自然高度，
+   剩余空白分给大模型卡片（它是可伸展的表单），
+   再把「测试连通 / 保存」推到底部。 */
+.set-col:last-child .set-card{margin-bottom:0}
+.set-col:last-child .set-card:first-child{flex:1 1 auto}
+.set-col:last-child .set-card:first-child .row{margin-top:auto}
 .set-card{border:1px solid var(--line);border-radius:9px;background:var(--card);padding:12px 13px;display:flex;flex-direction:column;gap:8px}
 .set-h{display:flex;align-items:center;justify-content:space-between;font-size:var(--fs-sm);font-weight:600}
 .set-h .hint{font-size:var(--fs-2xs);color:var(--text-3);font-weight:400}
