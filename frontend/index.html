@@ -254,6 +254,19 @@
             <div class="ta-hint">变量：<code>{name}</code> <code>{date}</code> <code>{count}</code></div>
           </div>
 
+          <div class="set-card">
+            <div class="set-h"><span>定时默认值</span><span class="hint">新建任务时套用</span></div>
+            <div class="field"><label>执行时间</label><input class="inp" id="gSchedTime" value="23:30"></div>
+            <div class="field"><label>默认范围</label>
+              <select class="inp" id="gSchedRange">
+                <option>当天 00:00 至今</option>
+                <option>昨天全天</option>
+                <option>近三天</option>
+              </select>
+            </div>
+            <div class="ta-hint">输出到 <code>chatview/digests/</code></div>
+          </div>
+
 
           </div>
 
@@ -277,18 +290,6 @@
               <button class="ghost" id="testBtn">测试连通</button>
               <button class="ghost" id="saveCfg" style="border-color:var(--accent-line);color:var(--accent-ink)">保存</button>
             </div>
-          </div>
-          <div class="set-card">
-            <div class="set-h"><span>定时默认值</span><span class="hint">新建任务时套用</span></div>
-            <div class="field"><label>执行时间</label><input class="inp" id="gSchedTime" value="23:30"></div>
-            <div class="field"><label>默认范围</label>
-              <select class="inp" id="gSchedRange">
-                <option>当天 00:00 至今</option>
-                <option>昨天全天</option>
-                <option>近三天</option>
-              </select>
-            </div>
-            <div class="ta-hint">输出到 <code>chatview/digests/</code></div>
           </div>
 
           </div>
