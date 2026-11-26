@@ -67,19 +67,27 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 
 /* ============ 侧栏 ============ */
 .sidebar{width:320px;flex:0 0 320px;background:var(--sidebar);display:flex;flex-direction:column;border-right:1px solid var(--line)}
-.sb-head{padding:12px 12px 6px;display:flex;align-items:center;gap:9px}
-.sb-me{flex:1;min-width:0}
-.sb-name{font-size:var(--fs-lg);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.sb-sub{font-size:var(--fs-xs);color:var(--text-3);margin-top:2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+/* 顶部一行：头像 + 名字 + 汇总/设置/主题。
+   原来名字下面还有一行「853 个聊天 · 本地快照」，底部状态栏已有同样信息，
+   删掉后整块从 136px 压到 56px。 */
+.sb-head{padding:10px 10px;display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.me-name{flex:1;min-width:0;font-size:var(--fs-lg);font-weight:500;color:var(--text);
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.head-acts{display:flex;align-items:center;gap:4px;flex:0 0 auto}
+
+.head-btn{display:inline-flex;align-items:center;gap:4px;height:26px;padding:0 7px;
+  border:1px solid var(--line);border-radius:7px;background:var(--card);
+  font-size:var(--fs-2xs);color:var(--text-2);white-space:nowrap;
+  transition:border-color .12s,color .12s,background .12s}
+.head-btn:hover{border-color:var(--accent-line);color:var(--accent-ink);background:var(--accent-soft)}
+.head-btn.on{border-color:var(--accent-line);color:var(--accent-ink);background:var(--accent-soft)}
+.head-btn.icon-only{padding:0 6px}
+.h-badge{min-width:15px;height:15px;padding:0 4px;border-radius:8px;background:var(--chip);
+  color:var(--text-3);font-size:10.5px;line-height:15px;text-align:center}
+.head-btn.on .h-badge,.head-btn:hover .h-badge{background:rgba(7,193,96,.16);color:var(--accent-ink)}
+
 .icon-btn{width:28px;height:28px;display:grid;place-items:center;border-radius:7px;color:var(--text-2);flex:0 0 auto;transition:background .12s,color .12s}
 .icon-btn:hover{background:var(--chip);color:var(--text)}
-
-.sb-nav{padding:0 8px 4px;display:flex;flex-direction:column;gap:1px}
-.nav-item{display:flex;align-items:center;gap:8px;padding:9px 9px;border-radius:8px;font-size:var(--fs-md);color:var(--text-2);transition:background .12s,color .12s;text-align:left;width:100%}
-.nav-item:hover{background:var(--chip);color:var(--text)}
-.nav-item.on{background:var(--accent-soft);color:var(--accent-ink);font-weight:500}
-.nav-item .n-count{margin-left:auto;font-size:var(--fs-xs);color:var(--text-3);font-weight:400;background:var(--chip);border-radius:8px;padding:1px 6px;line-height:13px}
-.nav-item.on .n-count{color:var(--accent-ink);background:rgba(7,193,96,.14)}
 
 .sb-sec{font-size:var(--fs-xs);color:var(--text-3);padding:8px 17px 3px;letter-spacing:.4px;display:flex;align-items:center;justify-content:space-between}
 .hidden-chip{font-size:var(--fs-2xs);color:var(--text-3);border:1px solid var(--line-strong);border-radius:5px;padding:0 5px;line-height:14px}

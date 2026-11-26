@@ -2186,7 +2186,6 @@
       st.sessions = fresh;
       st.hidden = res.hidden || st.hidden;
       renderSessions();
-      $("meSub").textContent = st.sessions.length + " 个聊天 · 本地快照";
     }
 
     // 当前会话：只比对最后一条消息的 seq
@@ -2258,9 +2257,6 @@
     $("meAvatar").innerHTML = "<span>" + esc(initials(st.self.name || "")) + "</span>" +
       ((snapshot && st.self.avatar) ? '<img src="/api/avatar?u=' + encodeURIComponent(st.self.username) + '" alt="" onerror="this.remove()">' : "");
     $("meName").textContent = st.self.name || "本地记录";
-    $("meSub").textContent = snapshot
-      ? (st.sessions.length + " 个聊天 · 本地快照")
-      : "演示模式 · " + st.sessions.length + " 个聊天";
     renderSessions();
 
     var initial = null;
