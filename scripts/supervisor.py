@@ -21,10 +21,13 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 import subprocess
 import sys
 import time
+import urllib.error
+import urllib.request
 from datetime import datetime
 from pathlib import Path
 
@@ -48,6 +51,8 @@ class Sup:
     def __init__(self, port: int):
         self.port = port
         self.proc: subprocess.Popen | None = None
+        self._boot_at = 0.0     # 上次拉起服务的时刻，用于冷启动宽限
+        self._hung = 0          # 连续 /api/health 失败次数
         self.log_path = LOGS / "supervisor.log"
         LOGS.mkdir(parents=True, exist_ok=True)
         CONTROL.mkdir(parents=True, exist_ok=True)
@@ -90,6 +95,9 @@ class Sup:
                 [str(py), "-B", "-u", str(BACKEND / "server.py"),
                  "--port", str(self.port)],
                 cwd=str(BACKEND), stdout=out, stderr=subprocess.STDOUT)
+            # 记下启动时刻：假死检测要靠它做冷启动宽限
+            self._boot_at = time.time()
+            self._hung = 0
             self.log(f"server 已启动 PID {self.proc.pid}")
         except OSError as exc:
             self.log(f"server 启动失败：{exc}")
@@ -142,14 +150,66 @@ class Sup:
         return None
 
     def watchdog_tick(self) -> None:
-        """服务意外挂了就拉起来。只是兜底，不是主逻辑。"""
+        """兜底自愈，两种情况：
+
+        1. 进程没了 → 直接拉起
+        2. 进程在、端口也通，但 /api/health 连续失败 → 判定假死，杀掉重启
+
+        第 2 条是从原 backend/watchdog.py 移植过来的。少了它，服务卡在
+        "进程活着但处理不了请求"时不会自愈 —— 端口还开着，父进程也看不出异常。
+
+        冷启动宽限必须保留：服务启动后要解密 11 个库（约 6s），这段时间
+        端口可能已开但 /api/health 还没就绪。没有宽限会误判假死，
+        变成"起来→被杀→再起"的循环（原 watchdog 踩过这个坑）。
+        """
         if self.proc is None:
+            # 自己没持有子进程时也不能撒手不管：可能是上次拉起失败、
+            # 或者端口被别人占了。这里尝试接管 —— 端口上若已有 server.py
+            # 在跑就不用动，否则拉起一个。
+            if self.port_busy():
+                return                  # 有人在跑，等下一轮看健康度
+            self.log("未持有服务进程，尝试拉起")
+            self.start_server()
             return
+
+        # --- 情况 1：进程退出 ---
         if self.proc.poll() is not None:
             self.log(f"server 进程退出（code={self.proc.returncode}），重新拉起")
             self.proc = None
             time.sleep(1)
             self.start_server()
+            return
+
+        # --- 情况 2：进程在但假死 ---
+        gone = time.time() - self._boot_at
+        if gone < GRACE:
+            return                      # 冷启动宽限期内不判假死
+        if self._health_ok():
+            self._hung = 0
+            return
+        self._hung += 1
+        self.log(f"端口通但 /api/health 未就绪（第 {self._hung} 次）")
+        if self._hung >= 3:
+            self.log("判定假死，杀掉重启")
+            self.kill_server()
+            time.sleep(1)
+            self.start_server()
+            if self.proc is None:
+                # 端口被别的进程占着，start_server 跳过了。
+                # 不能就这么把 proc 留空 —— 留空后 watchdog_tick 第一行
+                # 就 return，会永久失去自愈能力。
+                self.log("重启失败（端口仍被占用），下一轮重试")
+                self._hung = 0
+
+    def _health_ok(self) -> bool:
+        """问 /api/health：能连上、能返回 JSON、ok 字段为真。"""
+        try:
+            with urllib.request.urlopen(
+                    f"http://127.0.0.1:{self.port}/api/health", timeout=5) as r:
+                d = json.loads(r.read())
+            return bool(d.get("ok"))
+        except (urllib.error.URLError, OSError, json.JSONDecodeError, ValueError):
+            return False
 
     # ---------- 主循环 ----------
     def run(self) -> int:

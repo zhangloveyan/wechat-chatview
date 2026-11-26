@@ -157,9 +157,12 @@ curl http://127.0.0.1:8899/api/health    # 当前结论，ok/warns + 最新一�
 | 同步延迟 `oldest` | ≤ 5s | > 10s |
 | `rebuilds` | 不增长 | 一直涨 = 最严重 |
 
-无人值守时再叠一层看门狗（`watchdog.py`）：每 10s 探端口，连续 2 次不通就拉起服务；
-端口通但连续 3 次拿不到 `/api/health` 判假死，`taskkill` 后重启。事件写 `watchdog.log`，
-可用性写 `watchdog.csv`（时间/端口/接口/重启次数/metrics 行数）。
+无人值守时由 `scripts/supervisor.py` 托管：它持有 server 子进程，进程退出就拉起；
+端口通但连续 3 次拿不到 `/api/health` 判假死，杀掉重启（45s 冷启动宽限，避免误杀启动中的服务）。
+事件写 `runtime/logs/supervisor.log`，可用性直接看这个文件即可。
+
+（原 `backend/watchdog.py` 已删除 —— 它与 supervisor 职责重叠，且 supervisor 的
+重启信号机制更适合开发期使用。watchdog 的假死检测逻辑已移植进 supervisor。）
 
 同步的每次决策另外写 `runtime/logs/events.jsonl`（一行一条 JSON）。**这是复盘唯一的依据**（`note` 只在内存里）。
 
@@ -218,7 +221,7 @@ cd $env:USERPROFILE\.wechat_mcp\chatview
 | `frontend/mock.js` | 演示数据；真实模式下只用它的头像配色和首字母兜底 |
 | `backend/test_wal_sync.py` | WAL 增量端到端自测：造真实加密帧，断言缓存页被覆盖、按 `db_size` 截断、重复 tick 幂等、单代 checkpoint 只重读不重解、跨代必须重解、崩溃后重放修回脏页、**换代补读尾巴不触发重解**、**WAL 清零后游标回落** |
 | `backend/monitor.py` | 自监控：ctypes 读自己的 CPU/私有内存/读写字节/句柄 + 拉 `/api/status`，写 `runtime/logs/metrics.csv`、`alerts.log` |
-| `backend/watchdog.py` | 看门狗：每 10s 探端口，连续 2 次不通就拉起 `server.py`（45s 冷启动宽限）；端口通但 3 次拿不到 `/api/health` 判假死，杀掉重启；每 60s 写 `watchdog.csv` |
+| `scripts/supervisor.py` | 常驻托管：持有 server 子进程；进程退出或假死（端口通但 `/api/health` 连失 3 次）就重启；接受 `runtime/control/` 下的 restart/stop 信号文件指挥 |
 | `backend/ai.py` | 大模型接入：配置读写、`/chat/completions` 调用、错误分类 |
 | `backend/store.py` | 汇总结果与定时任务持久化 + 服务端调度 |
 | `scripts/` | `setup-env.bat` 建环境、`start.bat` 启动、`start-bg.bat` 后台、`stop.bat` 停止 |

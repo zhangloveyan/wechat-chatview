@@ -34,7 +34,7 @@ session.db / contact.db / message_0..2.db / biz_message_0..1.db / media_0..1.db 
 | `sync.py` | 473 | **核心，重点审**。增量同步器 |
 | `server.py` | 1003 | HTTP + 消息解析（XML/图片/语音） |
 | `monitor.py` | 381 | 自监控（ctypes 直读进程，不用 WMI） |
-| `watchdog.py` | 149 | 端口探活 + 拉起重启 |
+| `scripts/supervisor.py` | 230 | 常驻托管：进程退出/假死检测，信号文件指挥重启 |
 | `test_wal_sync.py` | 202 | 同步器集成测试（真起 SQLite 造 WAL） |
 
 `sync.py` 关键函数行号（以此为准，不要按名字猜位置）：
@@ -77,7 +77,7 @@ else:                          → 标记"待重解"，放弃页号集
 
 ## 四、基线数字（全部可复现，请拿去交叉核对，发现对不上直接报）
 
-来源：`chatview/metrics.csv`（17 列 × 5,566 行）、`chatview/events.jsonl`（一行一事件）、`chatview/watchdog.csv`。
+来源：`chatview/metrics.csv`（17 列 × 5,566 行）、`chatview/events.jsonl`（一行一事件）、`runtime/logs/supervisor.log`（可用性与重启事件）。
 
 夜间不间断运行 7.7 小时（00:50 → 09:30，用户离机，无其他操作）：
 
