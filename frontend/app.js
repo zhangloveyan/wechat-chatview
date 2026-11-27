@@ -211,7 +211,9 @@
     return {
       sys: true, noise: true, words: true, non: false,
       wordList: ["限时", "扫码", "领券", "加微信", "招聘", "拼团", "转发", "砍价"],
-      prompt: "你是聊天记录整理助手。输入为按时间排序的消息，输出简洁可执行的中文总结，不编造未出现的信息。\n按「结论 / 关键数据 / 待办 / 待确认」四段输出。",
+      // 与后端 ai.PROMPT_FILTER 保持一致。纯粹是"后端没起来时的兜底"，
+      // 正常情况会用 /api/ai/prompt-presets 返回的模板。
+      prompt: "你在帮一个没时间看群消息的人过滤信息。这个群今天有 {count} 条消息，他一条都没看，需要你告诉他哪些必须知道、哪些可以略过。\n\n【最重要的原则】\n绝大多数消息是闲聊、刷屏、表情、\"收到\"。这些不要写进总结。\n宁可漏掉次要信息，也不要把重要的事淹没在噪音里。\n如果整段对话确实没有值得关注的内容，直接说「今日无重要信息」。\n\n【按这个优先级判断】\n1. 需要我行动的：有人@我、问我问题、要我确认/参加/付款/回复\n2. 有时间地点的：会议、活动、截止日期、地点变更\n3. 有结论或决策的：定了什么、否了什么、谁负责\n4. 有事实变化的：价格、额度、进度、状态更新\n5. 有争议或风险的：分歧、投诉、异常、需要协调\n\n【输出格式】\n结论：如果只有一句话要说，最该让我知道的是什么。没有就写「无重要信息」。\n必须知道：3~5 条，每条一句话，带发言人。宁少勿多。\n需要我做：谁要我做什么、什么时候之前。没有就写「无」。\n可以略过：一句话带过（如\"其余为日常闲聊和表情\"）。",
       schedTime: "23:30",
       schedRange: "当天 00:00 至今"
     };
@@ -1039,6 +1041,75 @@
     });
   }
 
+  /* ================= 提示词预制模板 =================
+     两处输入框（全局 / 单群）共用一套浮层，选完直接填入当前编辑的那个。
+     模板放后端 ai.PROMPT_PRESETS，前端只负责展示。 */
+
+  var presetCache = null;
+
+  async function loadPresets() {
+    if (presetCache) return presetCache;
+    if (!snapshot) return [];
+    try {
+      presetCache = await readAPI("/api/ai/prompt-presets");
+      return presetCache;
+    } catch (e) {
+      return [];
+    }
+  }
+
+  async function showPresetPop(anchorBtn) {
+    closePresetPop();
+    var data = await loadPresets();
+    var items = (data && data.items) || [];
+    var targetId = anchorBtn.dataset.presetFor;
+    if (!items.length) { toast("模板加载失败"); return; }
+
+    var pop = document.createElement("div");
+    pop.className = "preset-pop";
+    pop.id = "presetPop";
+    pop.innerHTML = '<div class="pp-head">预制模板 · 点一下套用</div>' +
+      items.map(function (it, i) {
+        return '<button class="pp-item" data-pi="' + i + '">' +
+          '<span class="pp-label">' + esc(it.label) + "</span>" +
+          '<span class="pp-desc">' + esc(it.desc) + "</span></button>";
+      }).join("");
+
+    document.body.appendChild(pop);
+    // 贴着按钮下方，别越过窗口
+    var r = anchorBtn.getBoundingClientRect();
+    var pr = pop.getBoundingClientRect();
+    var left = Math.min(r.left, window.innerWidth - pr.width - 12);
+    var top = r.bottom + 6;
+    if (top + pr.height > window.innerHeight - 12) top = r.top - pr.height - 6;
+    pop.style.left = Math.max(12, left) + "px";
+    pop.style.top = Math.max(12, top) + "px";
+
+    pop.addEventListener("click", function (e) {
+      e.stopPropagation();
+      var b = e.target.closest("[data-pi]");
+      if (!b) return;
+      var it = items[Number(b.dataset.pi)];
+      var ta = $(targetId);
+      if (ta && it) {
+        // 覆盖而不是追加 —— 模板是一整套写法，拼接会互相打架
+        ta.value = it.text;
+        ta.dispatchEvent(new Event("input", { bubbles: true }));
+        toast("已套用「" + it.label + "」，原有内容已被替换");
+      }
+      closePresetPop();
+    });
+
+    setTimeout(function () {
+      document.addEventListener("click", closePresetPop, { once: true });
+    }, 0);
+  }
+
+  function closePresetPop() {
+    var p = document.getElementById("presetPop");
+    if (p) p.remove();
+  }
+
   function setView(v) {
     st.view = v;
     $("workspace").hidden = v !== "chat";
@@ -1805,6 +1876,14 @@
       });
     });
     markThemePick();
+
+    // 提示词「示例」按钮：两处共用同一个浮层
+    document.querySelectorAll(".preset-btn").forEach(function (b) {
+      b.addEventListener("click", function (e) {
+        e.stopPropagation();
+        showPresetPop(b);
+      });
+    });
 
     $("jumpBtn").addEventListener("click", function () { $("chatBody").scrollTop = $("chatBody").scrollHeight; });
 

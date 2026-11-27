@@ -176,7 +176,7 @@
           </div>
 
           <div class="cfg-sec">
-            <h5>提示词<span class="hint">留空则用全局默认</span></h5>
+            <h5>提示词<button class="preset-btn" data-preset-for="cfgPrompt">示例</button><span class="hint">留空则用全局默认</span></h5>
             <textarea class="ta" id="cfgPrompt" spellcheck="false"></textarea>
             <div class="ta-hint">变量：<code>{name}</code> <code>{date}</code> <code>{count}</code></div>
           </div>
@@ -249,7 +249,10 @@
           </div>
 
           <div class="set-card">
-            <div class="set-h"><span>全局提示词</span><span class="hint">可被单群覆盖</span></div>
+            <div class="set-h">
+              <span>全局提示词<button class="preset-btn" data-preset-for="gPrompt">示例</button></span>
+              <span class="hint">可被单群覆盖</span>
+            </div>
             <textarea class="ta" id="gPrompt" spellcheck="false" style="min-height:96px"></textarea>
             <div class="ta-hint">变量：<code>{name}</code> <code>{date}</code> <code>{count}</code></div>
           </div>

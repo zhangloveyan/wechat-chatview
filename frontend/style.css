@@ -599,3 +599,21 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
   transition:border-color .12s,color .12s,background .12s}
 .seg:hover{border-color:var(--accent-line);color:var(--accent-ink)}
 .seg.on{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent-ink);font-weight:500}
+
+/* ---------- 提示词「示例」按钮与预制浮层 ---------- */
+.preset-btn{margin-left:6px;padding:0 6px;height:18px;border-radius:5px;
+  border:1px solid var(--accent-line);background:var(--accent-soft);
+  font-size:var(--fs-2xs);color:var(--accent-ink);font-weight:400;
+  transition:background .12s,color .12s;vertical-align:1px}
+.preset-btn:hover{background:var(--accent);color:#fff;border-color:var(--accent)}
+
+.preset-pop{position:fixed;z-index:350;width:min(380px,88vw);padding:6px;
+  background:var(--panel);border:1px solid var(--line-strong);border-radius:11px;
+  box-shadow:var(--shadow-pop)}
+.pp-head{font-size:var(--fs-2xs);color:var(--text-3);padding:5px 8px 7px}
+.pp-item{display:block;width:100%;padding:8px 10px;border-radius:8px;text-align:left;
+  transition:background .12s}
+.pp-item:hover{background:var(--accent-soft)}
+.pp-label{display:block;font-size:var(--fs-sm);color:var(--text);font-weight:500}
+.pp-item:hover .pp-label{color:var(--accent-ink)}
+.pp-desc{display:block;font-size:var(--fs-2xs);color:var(--text-3);margin-top:2px;line-height:1.4}

@@ -1625,6 +1625,17 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         # 只回 hasKey，绝不回明文密钥
         return JSONResponse(ai.public_config(), headers=PRIVATE_HEADERS)
 
+    @app.get("/api/ai/prompt-presets")
+    def prompt_presets():
+        """预制提示词模板，给前端「示例」浮层用。
+
+        模板放后端而不是前端硬编码：以后调措辞只改 ai.py 一处，
+        前后端不会各存一份导致不一致。
+        """
+        return JSONResponse({"items": ai.PROMPT_PRESETS,
+                             "default": ai.PROMPT_FILTER},
+                            headers=PRIVATE_HEADERS)
+
     @app.post("/api/ai/config")
     def ai_config_set(payload: dict):
         try:
