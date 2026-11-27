@@ -617,3 +617,26 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .pp-label{display:block;font-size:var(--fs-sm);color:var(--text);font-weight:500}
 .pp-item:hover .pp-label{color:var(--accent-ink)}
 .pp-desc{display:block;font-size:var(--fs-2xs);color:var(--text-3);margin-top:2px;line-height:1.4}
+
+/* ---------- 「重点内容」分组折叠 ---------- */
+.grp{margin:6px 0;border:1px solid var(--line);border-radius:9px;background:var(--card);overflow:hidden}
+.grp.open{border-color:var(--accent-line)}
+.grp-head{display:flex;align-items:center;gap:10px;width:100%;padding:9px 11px;
+  text-align:left;background:transparent;transition:background .12s}
+.grp-head:hover{background:var(--chip)}
+.grp.open .grp-head{background:var(--accent-soft)}
+.grp-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:2px}
+.grp-title{font-size:var(--fs-md);font-weight:500;color:var(--text);line-height:1.35}
+.grp.open .grp-title{color:var(--accent-ink)}
+.grp-sum{font-size:var(--fs-xs);color:var(--text-3);line-height:1.4;
+  overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.grp-tog{flex:0 0 auto;font-size:var(--fs-2xs);color:var(--text-3);white-space:nowrap;padding:3px 6px;border-radius:5px}
+.grp-head:hover .grp-tog{background:var(--chip);color:var(--text-2)}
+.grp.open .grp-tog{color:var(--accent-ink)}
+.grp-body{padding:2px 11px 11px;border-top:1px solid var(--line)}
+
+.qlist{margin:0;padding:0;list-style:none}
+.qlist li{padding:7px 0;border-bottom:1px dashed var(--line)}
+.qlist li:last-child{border-bottom:0;padding-bottom:2px}
+.qlist .q{font-size:var(--fs-sm);color:var(--text);line-height:1.6;word-break:break-word}
+.qlist .why{font-size:var(--fs-2xs);color:var(--text-3);line-height:1.55;margin-top:3px}

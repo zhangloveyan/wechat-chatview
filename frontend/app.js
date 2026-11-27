@@ -211,9 +211,8 @@
     return {
       sys: true, noise: true, words: true, non: false,
       wordList: ["限时", "扫码", "领券", "加微信", "招聘", "拼团", "转发", "砍价"],
-      // 与后端 ai.PROMPT_FILTER 保持一致。纯粹是"后端没起来时的兜底"，
-      // 正常情况会用 /api/ai/prompt-presets 返回的模板。
-      prompt: "你在帮一个没时间爬楼的人读群消息。以下是「{name}」在 {date} 前后的 {count} 条消息，每条都带日期和发言人。他一条都没看过。\n\n【最重要的原则】\n绝大多数消息是寒暄、表情、\"收到\"、纯链接转发。这些不要写进总结。\n宁可漏掉次要信息，也不要把重要的事淹没在噪音里。\n如果确实没有值得关注的内容，直接说「本周期无重要信息」，不要硬凑。\n\n【输出结构，严格按此顺序和标题】\n\n一句话结论\n用编号罗列这个周期最热的 2~4 件事：①…②…③…\n串成一段话，不要分点展开。\n\n重点内容\n把消息按「话题」归成 2~4 组，每组一个小标题（不超过 12 字）。\n每组下面列 2~4 条，格式必须是这样两行：\n    发言人 · 日期：「原话摘录，不超过 50 字」\n    → 一句话说明这条为什么重要\n找不到发言人时写「（发言人未标注）」，绝对禁止推测是谁说的。\n\n数字与事实\n值得记住的具体数字：价格、金额、日期、名额、比例、版本号。原样抄，不要换算。\n相对时间（本周日、下个月、明天）必须换算成具体日期。\n没有就写「无」。\n\n需要我决定或行动的\n有时间压力的事即使没点名也要列：几号截止、哪天开始、要不要参加。\n没有就写「无」。\n\n存疑\n消息里互相矛盾、或说话人自己也没确定的，列出来。\n没有就写「无」。\n\n可以略过\n一句话说明哪些内容被跳过了。\n\n【附加专题】\n高价值链接\n群里有实质内容的链接，原样抄 URL，每条跟一句它是什么。\n纯转发无说明的链接不要列。没有就写「无」。\n\n实用小技巧\n可以直接照做的操作方法、参数、配置。没有就写「无」。\n\n避坑\n有人踩过的坑：封号、被扣钱、买到假货、工具缺陷。没有就写「无」。\n\n机会与活动\n比赛、招募、线下聚会、内测名额，带截止日期和参与方式。没有就写「无」。\n\n【绝对不要】\n不要编造记录里没出现的人名、数字、日期。\n不要把无人署名的消息安到某个具体人头上。\n不要输出 JSON，不要用 markdown 代码块。",
+      // 与后端 ai.PROMPT_FILTER 保持一致（后端没起来时的兜底）。
+      prompt: "你在帮一个没时间爬楼的人读群消息。以下是「{name}」在 {date} 前后的 {count} 条消息，每条都带日期和发言人。他一条都没看过。\n\n【最重要的原则】\n绝大多数消息是寒暄、表情、\"收到\"、纯链接转发。这些不要写进总结。\n宁可漏掉次要信息，也不要把重要的事淹没在噪音里。\n如果确实没有值得关注的内容，直接说「本周期无重要信息」，不要硬凑。\n\n【输出结构，严格按此顺序和标题】\n\n一句话结论\n用编号罗列这个周期最热的 2~4 件事：①…②…③…\n串成一段话，不要分点展开。\n\n重点内容\n把消息按「事件」归组，每组一个小标题，小标题起「事」的名字，不要起人的名字。\n    对：「Codex 额度收紧与重置卡」「黑五囤号与 VPS」\n    错：「怪才的消息」「大家的讨论」\n组数按实际事件多少定，不要为了整齐硬凑或硬砍。\n同一事件里，不同人说的按顺序并列，格式必须是这两行：\n    发言人 · 日期：「原话摘录，不超过 50 字」\n    → 一句话说明这条为什么重要\n同一个人在同一事件里说了多次，合并成一条，只留最关键的部分。\n找不到发言人时写「（发言人未标注）」，绝对禁止推测是谁说的。\n\n【唯一按人分组的情况】\n同一问题上有 3 人以上观点明显对立时，才把这个事件改成按立场并列，\n让读者看清谁站哪边。其余情况一律按事件。\n\n数字与事实\n值得记住的具体数字：价格、金额、日期、名额、比例、版本号。原样抄，不要换算。\n相对时间（本周日、下个月、明天）必须换算成具体日期。\n没有就写「无」。\n\n需要我决定或行动的\n有时间压力的事即使没点名也要列：几号截止、哪天开始、要不要参加。\n没有就写「无」。\n\n存疑\n消息里互相矛盾、或说话人自己也没确定的，列出来。\n没有就写「无」。\n\n可以略过\n一句话说明哪些内容被跳过了。\n\n【附加专题】\n高价值链接\n群里有实质内容的链接，原样抄 URL，每条跟一句它是什么。\n纯转发无说明的链接不要列。没有就写「无」。\n\n实用小技巧\n可以直接照做的操作方法、参数、配置、工具名。每条带发言人。\n重点是：凑不成「事件」但有操作价值的零碎信息放这里，不要丢。\n比如某个工具的具体用法、某个设置项在哪、某条命令怎么敲。\n没有就写「无」。\n\n避坑\n有人踩过的坑：封号、被扣钱、买到假货、工具缺陷。没有就写「无」。\n\n机会与活动\n比赛、招募、线下聚会、内测名额，带截止日期和参与方式。没有就写「无」。\n\n【绝对不要】\n不要编造记录里没出现的人名、数字、日期。\n不要把无人署名的消息安到某个具体人头上。\n不要输出 JSON，不要用 markdown 代码块。",
       schedTime: "23:30",
       schedRange: "当天 00:00 至今"
     };
@@ -988,6 +987,13 @@
     }
   }
 
+  /* 调试用：把渲染函数挂到 window，方便在控制台/自动化里验证格式。
+     只读，不改变任何状态。 */
+  window.__chatviewDebug = {
+    normBody: function (t) { return normBody(t); },
+    renderGroups: function (lines) { return renderGroups(lines); },
+  };
+
   function renderResult(streamText) {
     if (!st.current) return;
     var rec = currentResult();
@@ -1475,19 +1481,99 @@
           if (t.indexOf(m) === 0 && t.length <= m.length + 1) { hit = m; break; }
         }
         if (hit) {
-          if (cur !== null) out += section(cur, buf);
+          if (cur !== null) out += renderPart(cur, buf);
           cur = hit; buf = [];
         } else if (t) {
-          buf.push(t.replace(/^[-·•]\s*/, ""));
+          buf.push(t);
         }
       });
-      if (cur !== null) out += section(cur, buf);
+      if (cur !== null) out += renderPart(cur, buf);
       if (out) return out;
     }
     // 无标记：整段转义，空行分段
     return '<h4>总结</h4>' + src.split(/\n{2,}/).map(function (p) {
       return esc(p).replace(/\n/g, "<br>");
     }).join("<br><br>");
+  }
+
+  /* 一个段落怎么渲染。「重点内容」走可折叠分组，其余保持平铺。 */
+  function renderPart(title, lines) {
+    if (title === "重点内容") return renderGroups(lines);
+    return section(title, cleanLines(lines));
+  }
+
+  /* 去掉行首的项目符号 —— 模型有时会加 - 或 •，统一处理。 */
+  function cleanLines(lines) {
+    return (lines || []).map(function (l) {
+      return String(l).replace(/^[-·•]\s*/, "").trim();
+    }).filter(Boolean);
+  }
+
+  /* 「重点内容」的分组渲染，每组可折叠。
+     模型输出格式：
+         ### 小标题
+         摘要：一句话
+         发言人 · 日期：「原话」
+         → 解读
+     收起时只留标题 + 摘要，用户扫一眼就知道这组讲什么，想看细节再展开。 */
+  function renderGroups(lines) {
+    var groups = [], cur = null;
+    cleanLines(lines).forEach(function (t) {
+      // 小标题：### xxx 或 #### xxx；也兼容模型漏写 # 但带「小标题」三字的
+      var h = t.match(/^#{2,4}\s*(.+)$/);
+      if (h) {
+        if (cur) groups.push(cur);
+        cur = { title: h[1].trim(), sum: "", items: [] };
+        return;
+      }
+      if (!cur) { cur = { title: "其他", sum: "", items: [] }; }
+      // 摘要行
+      var sm = t.match(/^摘要[：:]\s*(.*)$/);
+      if (sm) { cur.sum = sm[1].trim(); return; }
+      cur.items.push(t);
+    });
+    if (cur) groups.push(cur);
+
+    // 没识别出任何分组（模型没按格式写），退回平铺，别让内容丢失
+    if (!groups.length || (groups.length === 1 && groups[0].title === "其他")) {
+      return section("重点内容", cleanLines(lines));
+    }
+
+    return "<h4>重点内容</h4>" + groups.map(function (g, i) {
+      var open = false;   // 默认全收起
+      var body = g.items.length
+        ? itemList(g.items)
+        : "";
+      return '<div class="grp' + (open ? " open" : "") + '">' +
+        '<button class="grp-head" type="button" aria-expanded="' + (open ? "true" : "false") + '">' +
+          '<span class="grp-txt">' +
+            '<span class="grp-title">' + esc(g.title) + "</span>" +
+            (g.sum ? '<span class="grp-sum">' + esc(g.sum) + "</span>" : "") +
+          "</span>" +
+          '<span class="grp-tog">展开 ▾</span>' +
+        "</button>" +
+        '<div class="grp-body"' + (open ? "" : " hidden") + ">" + body + "</div>" +
+        "</div>";
+    }).join("");
+  }
+
+  /* 组内的原话条目：以「→」开头的行是上一条的解读，跟它绑在一起。 */
+  function itemList(items) {
+    var rows = [], buf = [];
+    function flush() {
+      if (!buf.length) return;
+      rows.push('<li><div class="q">' + esc(buf[0]) + "</div>" +
+        (buf.length > 1 ? '<div class="why">' + esc(buf.slice(1).join(" ")) + "</div>" : "") +
+        "</li>");
+      buf = [];
+    }
+    items.forEach(function (t) {
+      if (/^[→>]/.test(t)) { buf.push(t); return; }
+      flush();
+      buf.push(t);
+    });
+    flush();
+    return rows.length ? "<ul class=\"qlist\">" + rows.join("") + "</ul>" : "";
   }
 
   function section(title, lines) {
@@ -1762,6 +1848,21 @@
     });
 
     $("exportBtn").addEventListener("click", exportMarkdown);
+
+    /* 「重点内容」的分组折叠：事件委托，一次绑定管所有组。
+       用 hidden 属性而不是 CSS 类控制显隐 —— 收起时内容不占高度，
+       长结果也不会被撑开。 */
+    $("resBody").addEventListener("click", function (e) {
+      var head = e.target.closest(".grp-head");
+      if (!head) return;
+      var grp = head.parentElement;
+      var body = grp.querySelector(".grp-body");
+      var tog = grp.querySelector(".grp-tog");
+      var open = grp.classList.toggle("open");
+      if (body) body.hidden = !open;
+      if (tog) tog.textContent = open ? "收起 ▴" : "展开 ▾";
+      head.setAttribute("aria-expanded", open ? "true" : "false");
+    });
 
     document.querySelector("#pickPane .qa-row").addEventListener("click", function (e) {
       var b = e.target.closest("[data-qa]");
