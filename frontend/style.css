@@ -846,28 +846,49 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
    设置页本身有滚动条，所以直接把框拉高到内容高度是可行的 ——
    用户一进来就看到全文，不用在小窗里反复滚。
    1400px 覆盖绝大多数情况；万一内容更长，框内部再滚。 */
-.set-inner textarea#gPrompt{min-height:1400px;height:auto}
 
-/* ================= 提示词页：预制模板内嵌面板 =================
-   这一页本来就占满右边，用浮层会挡住正在编辑的文本框。
-   改成页内可折叠面板，展开后平铺三个模板。 */
-.preset-panel{margin-bottom:18px;border:1px solid var(--line);border-radius:10px;
-  background:var(--card);overflow:hidden}
-.preset-toggle{display:flex;align-items:center;justify-content:space-between;
-  width:100%;padding:11px 14px;font-size:var(--fs-md);color:var(--text-2);
-  text-align:left;transition:background .12s}
-.preset-toggle:hover{background:var(--chip);color:var(--text)}
-.pt-arrow{font-size:var(--fs-2xs);color:var(--text-3)}
-.preset-list{padding:0 8px 8px;display:flex;flex-direction:column;gap:6px}
-.plist-item{display:block;width:100%;padding:10px 12px;border-radius:8px;
+/* ================= 提示词页：模板栏 + 编辑器 =================
+   左 252px 常驻模板卡片（带正文首行预览），右编辑器占满剩余。
+   两栏同屏，点模板立刻在右边看到内容，不用上下滚来回切。 */
+.pm-head{display:flex;align-items:baseline;gap:12px;margin-bottom:16px}
+.pm-head .set-h{margin:0}
+.pm-sub{font-size:var(--fs-xs);color:var(--text-3)}
+.pm-state{margin-left:auto;font-size:var(--fs-xs);color:var(--accent-ink);
+  padding:2px 8px;border-radius:5px;background:var(--accent-soft)}
+.pm-state.dirty{color:#854f0b;background:rgba(186,117,23,.12)}
+[data-theme="dark"] .pm-state.dirty{color:#ef9f27;background:rgba(239,159,39,.16)}
+
+.pm-wrap{display:flex;gap:22px;align-items:flex-start}
+.pm-side{flex:0 0 252px;min-width:0}
+.pm-side-h,.pm-main-h{font-size:var(--fs-xs);color:var(--text-3);margin-bottom:8px}
+.pm-main-h{display:flex;align-items:baseline;justify-content:space-between}
+.pm-count{font-variant-numeric:tabular-nums}
+
+/* 模板卡片 */
+.pm-cards{display:flex;flex-direction:column;gap:12px}
+.pm-card{display:block;width:100%;padding:12px 14px;border-radius:8px;
   border:1px solid var(--line);background:var(--card);text-align:left;
-  transition:border-color .12s,background .12s}
-.plist-item:hover{border-color:var(--accent-line);background:var(--accent-soft)}
-.pl-label{display:block;font-size:var(--fs-md);color:var(--text);font-weight:500}
-.plist-item:hover .pl-label{color:var(--accent-ink)}
-.pl-desc{display:block;font-size:var(--fs-2xs);color:var(--text-3);margin-top:2px;line-height:1.45}
+  transition:border-color .12s,background .12s,box-shadow .12s}
+.pm-card:hover{border-color:var(--accent-line);box-shadow:0 1px 4px rgba(7,193,96,.08)}
+.pm-card.on{border-color:var(--accent);background:var(--accent-soft)}
+.pm-card-t{display:flex;align-items:center;gap:6px;font-size:var(--fs-md);
+  font-weight:500;color:var(--text);line-height:1.4}
+.pm-card.on .pm-card-t{color:var(--accent-ink)}
+.pm-dot{width:6px;height:6px;border-radius:50%;background:var(--accent);flex:0 0 auto}
+.pm-card-d{font-size:var(--fs-xs);color:var(--text-2);line-height:1.5;margin-top:3px}
+.pm-card-p{font-size:var(--fs-2xs);color:var(--text-3);line-height:1.5;margin-top:6px;
+  display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.pm-card-b{font-size:var(--fs-2xs);color:var(--accent-ink);margin-top:6px;font-weight:500}
 
-/* 提示词输入框：高度贴合内容，一屏看全。
-   用 calc(100vh - X) 只能得到 520px，而内容需要 1388px，看不全。
-   改成用 JS 按内容自适应（见 autoSizePrompt），CSS 只给个保底高度。 */
-.set-inner textarea#gPrompt{min-height:520px}
+/* 编辑器 */
+.pm-main{flex:1;min-width:0;display:flex;flex-direction:column}
+.pm-editor{width:100%;height:360px;padding:12px 14px;border:1px solid var(--line-strong);
+  border-radius:8px;background:var(--card);color:var(--text);
+  font-size:var(--fs-md);line-height:1.7;resize:none;outline:0;font-family:inherit}
+.pm-editor:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.pm-foot{display:flex;align-items:center;gap:12px;margin-top:12px}
+.pm-vars{font-size:var(--fs-2xs);color:var(--text-3)}
+.pm-vars code{background:var(--chip);padding:1px 5px;border-radius:4px;
+  font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-2xs);color:#185fa5}
+.pm-acts{margin-left:auto;display:flex;gap:8px}
+.pm-acts .btn{height:32px;padding:0 18px;font-size:var(--fs-sm)}

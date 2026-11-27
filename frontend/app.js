@@ -1361,14 +1361,58 @@
     $("cfgSchedLast").textContent = cfg.last ? "上次运行：" + cfg.last : "上次运行：暂无记录";
   }
 
-  /* 提示词框自适应高度：按 scrollHeight 撑开，让默认提示词一屏看全。
-     提示词有 1600 多字 / 59 行，固定高度要么看不全、要么留大片空白。 */
-  function autoSizePrompt() {
+  /* ===== 提示词页：模板卡片与状态同步（外层层级，供 fillGlobalCfg 调用） ===== */
+  var pmPresets = [];   // 提示词模板缓存，loadPmCards 填、syncPmState 读
+
+  async function loadPmCards() {
+    var box = $("pmCards");
+    if (!box) return;
+    var data = await loadPresets();
+    pmPresets = (data && data.items) || [];
+    box.innerHTML = pmPresets.length ? pmPresets.map(function (it, i) {
+      // 正文首行做预览：取第一个非空行，截 26 字
+      var first = String(it.text || "").split(/\n/).find(function (l) { return l.trim(); }) || "";
+      var preview = first.trim().slice(0, 26);
+      return '<button class="pm-card" type="button" data-pi="' + i + '">' +
+        '<span class="pm-card-t"><span class="pm-dot" hidden></span>' +
+        esc(it.label) + "</span>" +
+        '<span class="pm-card-d">' + esc(it.desc || "") + "</span>" +
+        (preview ? '<span class="pm-card-p">' + esc(preview) + "…</span>" : "") +
+        '<span class="pm-card-b" hidden>正在使用</span></button>';
+    }).join("") : '<div class="empty-q">模板加载失败</div>';
+    syncPmState();
+  }
+
+  /* 编辑器内容变了就重算：字数、卡片高亮、保存状态 */
+  function syncPmState() {
     var ta = $("gPrompt");
     if (!ta) return;
-    ta.style.height = "auto";
-    // +4 避免出现一条没用的滚动条
-    ta.style.height = Math.max(520, ta.scrollHeight + 4) + "px";
+    var val = ta.value;
+    // 字数与行数
+    var lines = val ? val.split("\n").length : 0;
+    var cnt = $("pmCount");
+    if (cnt) cnt.textContent = val.length + " 字 · " + lines + " 行";
+    // 哪张卡片算"正在使用"
+    var hit = -1;
+    for (var i = 0; i < pmPresets.length; i++) {
+      if (pmPresets[i].text === val) { hit = i; break; }
+    }
+    document.querySelectorAll(".pm-card").forEach(function (c, i) {
+      var on = i === hit;
+      c.classList.toggle("on", on);
+      var dot = c.querySelector(".pm-dot");
+      var badge = c.querySelector(".pm-card-b");
+      if (dot) dot.hidden = !on;
+      if (badge) badge.hidden = !on;
+    });
+    // 保存状态：和已存的全局配置比
+    var saved = (gcfg().prompt || "");
+    var st$ = $("pmState");
+    if (st$) {
+      var dirty = val !== saved;
+      st$.textContent = dirty ? "未保存" : "已保存";
+      st$.classList.toggle("dirty", dirty);
+    }
   }
 
   function fillGlobalCfg() {
@@ -1381,7 +1425,7 @@
     $("gPrompt").value = g.prompt;
     $("gSchedTime").value = g.schedTime;
     $("gSchedRange").value = g.schedRange;
-    autoSizePrompt();
+    loadPmCards();          // 提示词页：模板卡片 + 字数统计
     loadWechatInfo();
   }
 
@@ -2270,65 +2314,57 @@
         if (target) target.hidden = false;
         var body = $("setBody");
         if (body) body.scrollTop = 0;
-        /* 提示词框要等它可见了才算得准高度 —— 元素 hidden 时 scrollHeight
-           是 0 或不完整，所以在切到这一页时重算一次。 */
-        if (b.dataset.pane === "pane-prompt") autoSizePrompt();
+        // 提示词页：切过来时刷新卡片与状态（模板可能还没加载完）
+        if (b.dataset.pane === "pane-prompt") syncPmState();
       });
     });
     markThemePick();
 
-    /* 提示词页的预制模板：页面内可折叠面板（不再是浮层）。
-       这一页本来就占满右边，浮层会挡住正在编辑的文本框。 */
-    var pt = $("presetToggle");
-    if (pt) {
-      pt.addEventListener("click", async function () {
-        var list = $("presetList");
-        var arrow = pt.querySelector(".pt-arrow");
-        var open = list.hidden;
-        if (open && !list.dataset.loaded) {
-          var data = await loadPresets();
-          var items = (data && data.items) || [];
-          list.innerHTML = items.length
-            ? items.map(function (it, i) {
-                return '<button class="plist-item" data-pi="' + i + '">' +
-                  '<span class="pl-label">' + esc(it.label) + "</span>" +
-                  '<span class="pl-desc">' + esc(it.desc) + "</span></button>";
-              }).join("")
-            : '<div class="empty-q">模板加载失败</div>';
-          list.dataset.loaded = "1";
-          list.addEventListener("click", function (e) {
-            var b = e.target.closest("[data-pi]");
-            if (!b) return;
-            var it = items[Number(b.dataset.pi)];
-            if (!it) return;
-            $("gPrompt").value = it.text;
-            autoSizePrompt();
-            toast("已套用「" + it.label + "」，记得点保存");
-          });
-        }
-        list.hidden = !open;
-        arrow.textContent = open ? "收起 ▴" : "展开 ▾";
-      });
-    }
+    /* ================= 提示词页：模板卡片 + 编辑器 =================
+       点卡片把正文填进编辑器（此时未保存），点「保存」才真正生效。
+       卡片三种状态：
+         绿框+圆点  编辑器内容 === 该模板原文（正在使用）
+         白底细边   可点击
+         无高亮     编辑器内容不等于任何模板（已自定义）
+       关键：只要手改一个字就不再声称"正在使用某模板"，否则会误导。 */
 
-    /* 保存 / 恢复默认。原来提示词跟着「保存」按钮一起写，
-       但那个按钮在大模型页，用户在提示词页改完找不到保存入口。 */
-    var sp = $("savePrompt");
-    if (sp) {
-      sp.addEventListener("click", function () {
-        var g = gcfg();
-        g.prompt = $("gPrompt").value;
+    (function bindPromptPage() {
+      var box = $("pmCards");
+      if (box) {
+        box.addEventListener("click", function (e) {
+          var c = e.target.closest("[data-pi]");
+          if (!c) return;
+          var it = pmPresets[Number(c.dataset.pi)];
+          if (!it) return;
+          var ta = $("gPrompt");
+          // 已经就是这个模板，点一下不用重复写
+          if (ta.value === it.text) return;
+          /* 有手改内容时先确认 —— 草稿存在 localStorage，误点也能找回，
+             但覆盖前问一句仍然是必要的，避免用户白改半天。 */
+          if (ta.value.trim() && ta.value !== (gcfg().prompt || "")) {
+            if (!confirm("当前编辑器里有未保存的修改，套用「" + it.label + "」会覆盖掉。\n继续吗？")) return;
+          }
+          ta.value = it.text;
+          syncPmState();
+        });
+      }
+      var ta = $("gPrompt");
+      if (ta) ta.addEventListener("input", syncPmState);
+
+      var sp = $("savePrompt");
+      if (sp) sp.addEventListener("click", function () {
+        gcfg().prompt = $("gPrompt").value;
         persistGcfg();
+        syncPmState();
         toast("提示词已保存");
       });
-    }
-    var rp = $("resetPrompt");
-    if (rp) {
-      rp.addEventListener("click", function () {
+      var rp = $("resetPrompt");
+      if (rp) rp.addEventListener("click", function () {
         $("gPrompt").value = st.uiPrompt || "";
+        syncPmState();
         toast("已恢复默认提示词，记得点保存");
       });
-    }
+    })();
 
     $("jumpBtn").addEventListener("click", function () { $("chatBody").scrollTop = $("chatBody").scrollHeight; });
 
