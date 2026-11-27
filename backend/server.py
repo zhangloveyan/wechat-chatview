@@ -1402,6 +1402,37 @@ class Viewer:
         return out
 
 
+def extract_summary(text: str) -> str:
+    """把模型返回里的总结正文取出来。
+
+    偶发情况：开了 response_format 后，模型偶尔会把参数本身当内容返回，
+    形如 {"type":"json_object","content":"一句话结论\n..."}。
+    content 里其实是正常的 Markdown。这里剥一层，让下游拿到真正的内容，
+    而不是把 JSON 字符串直接显示给用户。
+    """
+    t = (text or "").strip()
+    if not t.startswith("{"):
+        return t
+    try:
+        obj = json.loads(t)
+    except ValueError:
+        return t
+    if isinstance(obj, dict) and isinstance(obj.get("content"), str):
+        # 只有 content 而没有我们的业务字段，才认定是包装结构
+        if not obj.get("conclusion") and not obj.get("groups"):
+            inner = obj["content"].strip()
+            # content 内部也可能是 JSON 字符串，再试一次
+            if inner.startswith("{"):
+                try:
+                    obj2 = json.loads(inner)
+                    if isinstance(obj2, dict) and (obj2.get("conclusion") or obj2.get("groups")):
+                        return inner
+                except ValueError:
+                    pass
+            return inner
+    return t
+
+
 def wants_json(prompt: str) -> bool:
     """判断这条提示词是否要求 JSON 输出。
 
@@ -1487,7 +1518,7 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
             "count": len(items), "model": got["model"],
             "range": task.get("range") or "今日",
             "task": task.get("name") or "定时任务",
-            "body": got["text"],
+            "body": extract_summary(got["text"]),
         }
         _store.add_result(rec)
         return True, f"{len(items)} 条 → {got['ms']}ms"
@@ -1687,7 +1718,7 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
                                 status_code=exc.status, headers=PRIVATE_HEADERS)
         log(f"[ai] 总结完成 {got['model']} {got['ms']}ms "
               f"in={got['usage'].get('prompt_tokens', '?')} out={got['usage'].get('completion_tokens', '?')}")
-        return JSONResponse({"text": got["text"], "model": got["model"],
+        return JSONResponse({"text": extract_summary(got["text"]), "model": got["model"],
                              "usage": got["usage"], "ms": got["ms"]},
                             headers=PRIVATE_HEADERS)
 

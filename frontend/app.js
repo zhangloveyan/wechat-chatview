@@ -1473,6 +1473,19 @@
     var obj;
     try { obj = JSON.parse(body); } catch (e) { return null; }
     if (!obj || typeof obj !== "object") return null;
+
+    /* 偶发：模型会把 response_format 参数本身当成内容返回，形如
+         {"type": "json_object", "content": "一句话结论\n..."}
+       content 里是 Markdown 文本而不是 JSON 结构。
+       这是服务端的怪异行为，不是我们 prompt 的问题 —— 遇到就剥一层继续测。 */
+    if (typeof obj.content === "string" && obj.content.trim()
+        && !Array.isArray(obj.conclusion) && !Array.isArray(obj.groups)) {
+      var inner = parseSummaryJson(obj.content);
+      if (inner) return inner;
+      // content 是 Markdown：包成 raw 交回 normBody 走 Markdown 渲染
+      return { __raw: obj.content };
+    }
+
     // 至少要有 conclusion 或 groups，否则不像我们的 schema，交回 Markdown 渲染
     var hasA = Array.isArray(obj.conclusion) && obj.conclusion.length;
     var hasB = Array.isArray(obj.groups) && obj.groups.length;
@@ -1581,6 +1594,7 @@
     /* 首选：结构化 JSON。模型现在按字段输出，前端不用猜格式。
        解析失败就走下面的 Markdown 兜底 —— 老结果、用户自配提示词都能显示。 */
     var obj = parseSummaryJson(src);
+    if (obj && obj.__raw) return normBody(obj.__raw);   // 包装结构里的 Markdown，递归走文本渲染
     if (obj) return renderJsonSummary(obj);
 
     /* 段落标题。前 4 个是旧模板的，后面是新的「信息过滤器」模板。
