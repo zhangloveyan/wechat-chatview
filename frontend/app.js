@@ -1362,7 +1362,13 @@
   }
 
   /* ===== 提示词页：模板卡片与状态同步（外层层级，供 fillGlobalCfg 调用） ===== */
-  var pmPresets = [];   // 提示词模板缓存，loadPmCards 填、syncPmState 读
+  /* ===== 提示词页（单选框版） =====
+     两种点击分开：
+       点圆点   → 启用这个模板（立即写进配置，不用再点保存）
+       点正文   → 载入右侧编辑器，查看/修改
+     这样"选择"和"查看"不混淆，也不会出现「我只想看看却提示未保存」。 */
+  var pmPresets = [];
+  var pmActive = -1;     // 当前启用的模板下标，-1 = 自定义
 
   async function loadPmCards() {
     var box = $("pmCards");
@@ -1370,49 +1376,99 @@
     var data = await loadPresets();
     pmPresets = (data && data.items) || [];
     box.innerHTML = pmPresets.length ? pmPresets.map(function (it, i) {
-      // 正文首行做预览：取第一个非空行，截 26 字
+      // 预览取正文第一个非空行，截 26 字
       var first = String(it.text || "").split(/\n/).find(function (l) { return l.trim(); }) || "";
       var preview = first.trim().slice(0, 26);
-      return '<button class="pm-card" type="button" data-pi="' + i + '">' +
-        '<span class="pm-card-t"><span class="pm-dot" hidden></span>' +
-        esc(it.label) + "</span>" +
-        '<span class="pm-card-d">' + esc(it.desc || "") + "</span>" +
-        (preview ? '<span class="pm-card-p">' + esc(preview) + "…</span>" : "") +
-        '<span class="pm-card-b" hidden>正在使用</span></button>';
+      return '<div class="pm-card" data-pi="' + i + '">' +
+        '<label class="pm-radio" title="启用这个模板">' +
+          '<input type="radio" name="pmPick" value="' + i + '"><i></i></label>' +
+        '<div class="pm-body" title="点此载入编辑器查看/修改">' +
+          '<div class="pm-card-t">' + esc(it.label) +
+            '<span class="pm-badge" hidden>使用中</span></div>' +
+          '<div class="pm-card-d">' + esc(it.desc || "") + "</div>" +
+          (preview ? '<div class="pm-card-p">' + esc(preview) + "…</div>" : "") +
+        "</div></div>";
     }).join("") : '<div class="empty-q">模板加载失败</div>';
+    // 首次进来：按已保存的提示词推断当前启用的是哪个模板
+    pmActive = pmMatchIndex(gcfg().prompt || "");
     syncPmState();
   }
 
-  /* 编辑器内容变了就重算：字数、卡片高亮、保存状态 */
+  /* 找出编辑器内容对应哪个模板；都不等就是 -1（自定义） */
+  function pmMatchIndex(val) {
+    for (var i = 0; i < pmPresets.length; i++) {
+      if (pmPresets[i].text === val) return i;
+    }
+    return -1;
+  }
+
   function syncPmState() {
     var ta = $("gPrompt");
     if (!ta) return;
     var val = ta.value;
-    // 字数与行数
+
     var lines = val ? val.split("\n").length : 0;
     var cnt = $("pmCount");
     if (cnt) cnt.textContent = val.length + " 字 · " + lines + " 行";
-    // 哪张卡片算"正在使用"
-    var hit = -1;
-    for (var i = 0; i < pmPresets.length; i++) {
-      if (pmPresets[i].text === val) { hit = i; break; }
-    }
+
+    /* 圆点的选中状态跟「当前启用的模板」走，不跟编辑器内容走 ——
+       这是和上一版最大的区别：编辑器可以随便看别的模板，
+       但圆点只标真正在用的那个。 */
+    var matchIdx = pmMatchIndex(val);
+    var checkedIdx = pmActive;
+
     document.querySelectorAll(".pm-card").forEach(function (c, i) {
-      var on = i === hit;
+      var on = i === checkedIdx;
       c.classList.toggle("on", on);
-      var dot = c.querySelector(".pm-dot");
-      var badge = c.querySelector(".pm-card-b");
-      if (dot) dot.hidden = !on;
-      if (badge) badge.hidden = !on;
+      var r = c.querySelector('input[type="radio"]');
+      if (r) r.checked = on;
+      var b = c.querySelector(".pm-badge");
+      if (b) b.hidden = !on;
     });
-    // 保存状态：和已存的全局配置比
-    var saved = (gcfg().prompt || "");
-    var st$ = $("pmState");
-    if (st$) {
-      var dirty = val !== saved;
-      st$.textContent = dirty ? "未保存" : "已保存";
-      st$.classList.toggle("dirty", dirty);
+
+    /* 顶部状态三档：
+         已应用  编辑器内容 === 已保存的配置
+         待保存  编辑器内容改过，还没点保存
+         自定义  没有启用任何模板（圆点全空）
+       注意"待保存"是必须的：手改完还没保存时如果只显示"已应用"，
+       用户会以为改动已经生效了。 */
+    var stEl = $("pmState");
+    if (stEl) {
+      var savedVal = gcfg().prompt || "";
+      var dirty = val !== savedVal;
+      var custom = checkedIdx < 0;
+      stEl.textContent = dirty ? "待保存" : (custom ? "自定义" : "已应用");
+      stEl.classList.toggle("dirty", dirty || custom);
     }
+    // 来源
+    var src = $("pmSrc");
+    if (src) {
+      var name = checkedIdx >= 0 && pmPresets[checkedIdx]
+        ? pmPresets[checkedIdx].label : "自定义";
+      src.textContent = name + (matchIdx < 0 && checkedIdx >= 0 ? "（已修改，未保存）" : "");
+    }
+  }
+
+  /* 启用模板：写进配置 + 同步编辑器。这是"立即生效"的路径。 */
+  function pmEnable(i) {
+    var it = pmPresets[i];
+    if (!it) return;
+    pmActive = i;
+    $("gPrompt").value = it.text;
+    gcfg().prompt = it.text;
+    persistGcfg();
+    syncPmState();
+    toast("已启用「" + it.label + "」");
+  }
+
+  /* 载入编辑器：只看/改，不改变启用状态 */
+  function pmLoad(i) {
+    var it = pmPresets[i];
+    if (!it) return;
+    var ta = $("gPrompt");
+    if (ta.value === it.text) return;
+    ta.value = it.text;
+    syncPmState();
   }
 
   function fillGlobalCfg() {
@@ -2331,21 +2387,23 @@
     (function bindPromptPage() {
       var box = $("pmCards");
       if (box) {
+        /* 事件委托分两种：
+             点在圆点/单选控件上 → 启用模板（立即生效）
+             点在卡片其它位置   → 载入编辑器（只看/改）
+           用 closest('.pm-radio') 区分，不要用 click 目标类型猜。 */
         box.addEventListener("click", function (e) {
-          var c = e.target.closest("[data-pi]");
-          if (!c) return;
-          var it = pmPresets[Number(c.dataset.pi)];
-          if (!it) return;
+          var card = e.target.closest("[data-pi]");
+          if (!card) return;
+          var i = Number(card.dataset.pi);
+          if (e.target.closest(".pm-radio")) { pmEnable(i); return; }
+          // 载入前若有未保存改动，问一句
           var ta = $("gPrompt");
-          // 已经就是这个模板，点一下不用重复写
-          if (ta.value === it.text) return;
-          /* 有手改内容时先确认 —— 草稿存在 localStorage，误点也能找回，
-             但覆盖前问一句仍然是必要的，避免用户白改半天。 */
-          if (ta.value.trim() && ta.value !== (gcfg().prompt || "")) {
-            if (!confirm("当前编辑器里有未保存的修改，套用「" + it.label + "」会覆盖掉。\n继续吗？")) return;
+          var cur = ta.value;
+          if (cur.trim() && cur !== (gcfg().prompt || "")) {
+            if (!confirm("编辑器里还有未保存的修改，载入「" +
+                (pmPresets[i] && pmPresets[i].label) + "」会覆盖。\n继续吗？")) return;
           }
-          ta.value = it.text;
-          syncPmState();
+          pmLoad(i);
         });
       }
       var ta = $("gPrompt");
@@ -2353,8 +2411,11 @@
 
       var sp = $("savePrompt");
       if (sp) sp.addEventListener("click", function () {
-        gcfg().prompt = $("gPrompt").value;
+        var val = $("gPrompt").value;
+        gcfg().prompt = val;
         persistGcfg();
+        // 保存后：内容和某个模板一致 → 该模板变成"使用的"；否则自定义
+        pmActive = pmMatchIndex(val);
         syncPmState();
         toast("提示词已保存");
       });
@@ -2362,7 +2423,7 @@
       if (rp) rp.addEventListener("click", function () {
         $("gPrompt").value = st.uiPrompt || "";
         syncPmState();
-        toast("已恢复默认提示词，记得点保存");
+        toast("已恢复默认内容，点保存后生效");
       });
     })();
 

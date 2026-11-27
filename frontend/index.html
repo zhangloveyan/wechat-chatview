@@ -339,22 +339,21 @@
               </section>
 
               <section class="pane" id="pane-prompt" hidden>
-                <!-- 标题行：右侧常驻保存状态，不用靠 toast 猜有没有存 -->
                 <div class="pm-head">
                   <h2 class="set-h">提示词</h2>
                   <span class="pm-sub">可被单群覆盖 · 留空则用这里的默认值</span>
-                  <span class="pm-state" id="pmState">已保存</span>
+                  <span class="pm-state" id="pmState">已应用</span>
                 </div>
 
                 <div class="pm-wrap">
-                  <!-- 左：预制模板。常驻显示，卡片带正文首行预览，
-                       用户能直接看出这个模板长什么样，不用逐个套用再撤。 -->
+                  <!-- 左：预制模板。
+                       两种点击分开：点圆点 = 启用这个模板（立即生效）；
+                       点卡片正文 = 载入右侧编辑器查看/修改。 -->
                   <div class="pm-side">
                     <div class="pm-side-h">预制模板</div>
                     <div class="pm-cards" id="pmCards"></div>
                   </div>
 
-                  <!-- 右：编辑器 -->
                   <div class="pm-main">
                     <div class="pm-main-h">
                       <span>编辑器</span>
@@ -362,7 +361,7 @@
                     </div>
                     <textarea class="pm-editor" id="gPrompt" spellcheck="false"></textarea>
                     <div class="pm-foot">
-                      <span class="pm-vars">变量：<code>{name}</code> <code>{date}</code> <code>{count}</code></span>
+                      <span class="pm-src">来源：<b id="pmSrc">—</b></span>
                       <div class="pm-acts">
                         <button class="btn" id="resetPrompt">恢复</button>
                         <button class="btn primary" id="savePrompt">保存</button>

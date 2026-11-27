@@ -892,3 +892,39 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
   font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-2xs);color:#185fa5}
 .pm-acts{margin-left:auto;display:flex;gap:8px}
 .pm-acts .btn{height:32px;padding:0 18px;font-size:var(--fs-sm)}
+
+/* ================= 提示词页：单选框卡片 =================
+   两种点击分开：点圆点启用、点正文载入。
+   圆点只标真正启用的模板，不跟编辑器内容联动 —— 否则"看一眼别的模板"
+   就会被误认为切换了。 */
+.pm-card{position:relative;display:flex;gap:10px;padding:12px 14px;border-radius:9px;
+  border:1px solid var(--line);background:var(--card);
+  transition:border-color .12s,background .12s,box-shadow .12s}
+.pm-card:hover{border-color:var(--accent-line);box-shadow:0 1px 4px rgba(7,193,96,.08)}
+.pm-card.on{border-color:var(--accent);background:var(--accent-soft)}
+
+.pm-radio{flex:0 0 auto;display:flex;align-items:flex-start;padding-top:2px;cursor:pointer}
+.pm-radio input{position:absolute;opacity:0;width:0;height:0}
+.pm-radio i{display:block;width:14px;height:14px;border-radius:50%;
+  border:1.5px solid var(--line-strong);background:var(--card);
+  transition:border-color .12s,background .12s;position:relative}
+.pm-radio:hover i{border-color:var(--accent)}
+.pm-radio input:checked + i{border-color:var(--accent);background:var(--accent)}
+.pm-radio input:checked + i::after{content:"";position:absolute;left:50%;top:50%;
+  width:5px;height:5px;margin:-2.5px 0 0 -2.5px;border-radius:50%;background:#fff}
+
+.pm-body{flex:1;min-width:0;cursor:pointer}
+.pm-card-t{display:flex;align-items:center;gap:7px;font-size:var(--fs-md);
+  font-weight:500;color:var(--text);line-height:1.4}
+.pm-card.on .pm-card-t{color:var(--accent-ink)}
+.pm-badge{font-size:var(--fs-2xs);font-weight:400;color:#fff;background:var(--accent);
+  padding:1px 6px;border-radius:4px;line-height:15px}
+.pm-card-d{font-size:var(--fs-xs);color:var(--text-2);line-height:1.5;margin-top:3px}
+.pm-card.on .pm-card-d{color:var(--accent-ink)}
+.pm-card-p{font-size:var(--fs-2xs);color:var(--text-3);line-height:1.5;margin-top:6px;
+  display:-webkit-box;-webkit-line-clamp:1;-webkit-box-orient:vertical;overflow:hidden}
+.pm-card.on .pm-card-p{color:#6a8f79}
+
+.pm-src{font-size:var(--fs-2xs);color:var(--text-3)}
+.pm-src b{color:var(--accent-ink);font-weight:500}
+.pm-src b:empty::before{content:"—"}
