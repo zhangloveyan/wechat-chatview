@@ -302,37 +302,37 @@
                 <h2 class="set-h">过滤规则</h2>
                 <p class="set-sub">新群默认套用，单个群可在右侧配置面板覆盖</p>
                 <div class="set-sec">
-                  <div class="row">
-                    <div class="row-main">
-                      <div class="row-label">系统消息</div>
-                      <div class="row-desc">“XX 撤回了一条消息”“XX 加入了群聊”这类提示</div>
+                  <div class="srow">
+                    <div class="srow-main">
+                      <div class="srow-label">系统消息</div>
+                      <div class="srow-desc">“XX 撤回了一条消息”“XX 加入了群聊”这类提示</div>
                     </div>
-                    <div class="row-ctl"><label class="sw"><input type="checkbox" id="gSys" checked><i></i></label></div>
+                    <div class="srow-ctl"><label class="sw"><input type="checkbox" id="gSys" checked><i></i></label></div>
                   </div>
-                  <div class="row">
-                    <div class="row-main">
-                      <div class="row-label">广告划水</div>
-                      <div class="row-desc">整句只有“收到”“好的”“嗯”的消息，对总结没有价值</div>
+                  <div class="srow">
+                    <div class="srow-main">
+                      <div class="srow-label">广告划水</div>
+                      <div class="srow-desc">整句只有“收到”“好的”“嗯”的消息，对总结没有价值</div>
                     </div>
-                    <div class="row-ctl"><label class="sw"><input type="checkbox" id="gNoise" checked><i></i></label></div>
+                    <div class="srow-ctl"><label class="sw"><input type="checkbox" id="gNoise" checked><i></i></label></div>
                   </div>
-                  <div class="row">
-                    <div class="row-main">
-                      <div class="row-label">过滤词</div>
-                      <div class="row-desc">含以下任一词的消息会被跳过</div>
+                  <div class="srow">
+                    <div class="srow-main">
+                      <div class="srow-label">过滤词</div>
+                      <div class="srow-desc">含以下任一词的消息会被跳过</div>
                     </div>
-                    <div class="row-ctl"><label class="sw"><input type="checkbox" id="gWords" checked><i></i></label></div>
+                    <div class="srow-ctl"><label class="sw"><input type="checkbox" id="gWords" checked><i></i></label></div>
                   </div>
-                  <div class="row">
-                    <div class="row-main">
-                      <div class="row-label">排除非文本</div>
-                      <div class="row-desc">图片、语音、视频、文件等不含文字的消息</div>
+                  <div class="srow">
+                    <div class="srow-main">
+                      <div class="srow-label">排除非文本</div>
+                      <div class="srow-desc">图片、语音、视频、文件等不含文字的消息</div>
                     </div>
-                    <div class="row-ctl"><label class="sw"><input type="checkbox" id="gNon"><i></i></label></div>
+                    <div class="srow-ctl"><label class="sw"><input type="checkbox" id="gNon"><i></i></label></div>
                   </div>
                 </div>
                 <div class="set-sec">
-                  <div class="row-label">过滤词库</div>
+                  <div class="srow-label">过滤词库</div>
                   <textarea class="ta" id="gWordsTa" spellcheck="false"></textarea>
                   <div class="ta-hint">空格分隔。这里改的是默认词库，单个群可在右侧覆盖。</div>
                 </div>
@@ -342,7 +342,7 @@
                 <h2 class="set-h">提示词</h2>
                 <p class="set-sub">可被单群覆盖 · 留空则使用这里的默认值</p>
                 <div class="set-sec">
-                  <div class="row-label">
+                  <div class="srow-label">
                     全局提示词
                     <button class="preset-btn" data-preset-for="gPrompt">示例</button>
                   </div>
@@ -355,19 +355,19 @@
                 <h2 class="set-h">定时默认值</h2>
                 <p class="set-sub">新建定时任务时套用，单个任务可以再改</p>
                 <div class="set-sec">
-                  <div class="row">
-                    <div class="row-main">
-                      <div class="row-label">执行时间</div>
-                      <div class="row-desc">每天到这个时间点自动生成总结</div>
+                  <div class="srow">
+                    <div class="srow-main">
+                      <div class="srow-label">执行时间</div>
+                      <div class="srow-desc">每天到这个时间点自动生成总结</div>
                     </div>
-                    <div class="row-ctl"><input class="inp w120" id="gSchedTime" value="23:30"></div>
+                    <div class="srow-ctl"><input class="inp w120" id="gSchedTime" value="23:30"></div>
                   </div>
-                  <div class="row">
-                    <div class="row-main">
-                      <div class="row-label">默认范围</div>
-                      <div class="row-desc">总结覆盖的时间窗口</div>
+                  <div class="srow">
+                    <div class="srow-main">
+                      <div class="srow-label">默认范围</div>
+                      <div class="srow-desc">总结覆盖的时间窗口</div>
                     </div>
-                    <div class="row-ctl">
+                    <div class="srow-ctl">
                       <select class="inp w180" id="gSchedRange">
                         <option>当天 00:00 至今</option>
                         <option>昨天全天</option>
@@ -382,12 +382,12 @@
                 <h2 class="set-h">大模型</h2>
                 <p class="set-sub">保存到服务端，所有群共用这一套配置</p>
                 <div class="set-sec">
-                  <div class="row">
-                    <div class="row-main">
-                      <div class="row-label">服务商</div>
-                      <div class="row-desc">选一个会自动填好下面的地址和模型名</div>
+                  <div class="srow">
+                    <div class="srow-main">
+                      <div class="srow-label">服务商</div>
+                      <div class="srow-desc">选一个会自动填好下面的地址和模型名</div>
                     </div>
-                    <div class="row-ctl">
+                    <div class="srow-ctl">
                       <select class="inp w180" id="cfProvider">
                         <option value="deepseek">DeepSeek</option>
                         <option value="zhipu">智谱 GLM</option>
@@ -397,38 +397,38 @@
                       </select>
                     </div>
                   </div>
-                  <div class="row">
-                    <div class="row-main">
-                      <div class="row-label">Base URL</div>
-                      <div class="row-desc">接口地址，需兼容 /chat/completions</div>
+                  <div class="srow">
+                    <div class="srow-main">
+                      <div class="srow-label">Base URL</div>
+                      <div class="srow-desc">接口地址，需兼容 /chat/completions</div>
                     </div>
-                    <div class="row-ctl"><input class="inp" style="width:300px" id="cfBase"></div>
+                    <div class="srow-ctl"><input class="inp" style="width:300px" id="cfBase"></div>
                   </div>
-                  <div class="row">
-                    <div class="row-main">
-                      <div class="row-label">API Key</div>
-                      <div class="row-desc">留空表示不修改已保存的密钥</div>
+                  <div class="srow">
+                    <div class="srow-main">
+                      <div class="srow-label">API Key</div>
+                      <div class="srow-desc">留空表示不修改已保存的密钥</div>
                     </div>
-                    <div class="row-ctl"><input class="inp" style="width:300px" id="cfKey" type="password" placeholder="sk-..."></div>
+                    <div class="srow-ctl"><input class="inp" style="width:300px" id="cfKey" type="password" placeholder="sk-..."></div>
                   </div>
-                  <div class="row">
-                    <div class="row-main">
-                      <div class="row-label">模型</div>
-                      <div class="row-desc">要填服务商文档里的准确名称</div>
+                  <div class="srow">
+                    <div class="srow-main">
+                      <div class="srow-label">模型</div>
+                      <div class="srow-desc">要填服务商文档里的准确名称</div>
                     </div>
-                    <div class="row-ctl"><input class="inp" style="width:300px" id="cfModel"></div>
+                    <div class="srow-ctl"><input class="inp" style="width:300px" id="cfModel"></div>
                   </div>
-                  <div class="row">
-                    <div class="row-main">
-                      <div class="row-label">温度</div>
-                      <div class="row-desc">越低越稳定，越高越发散。总结建议 0.3 左右</div>
+                  <div class="srow">
+                    <div class="srow-main">
+                      <div class="srow-label">温度</div>
+                      <div class="srow-desc">越低越稳定，越高越发散。总结建议 0.3 左右</div>
                     </div>
-                    <div class="row-ctl">
+                    <div class="srow-ctl">
                       <input type="range" id="cfTemp" min="0" max="1" step="0.1" value="0.3" style="width:150px">
-                      <span class="row-val" id="cfTempV">0.3</span>
+                      <span class="srow-val" id="cfTempV">0.3</span>
                     </div>
                   </div>
-                  <div class="row-acts">
+                  <div class="srow-acts">
                     <button class="btn" id="testBtn">测试连通</button>
                     <button class="btn primary" id="saveCfg">保存</button>
                   </div>

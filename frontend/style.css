@@ -454,10 +454,15 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 
 /* ================= 设置页：左导航 + 右详情 =================
    参考微信设置页的组织方式：左边竖向分组，右边就是这组的详情。
-   比原来「5 张卡片挤在一屏」清楚得多 —— 一屏只看一件事。 */
+   比原来「5 张卡片挤一屏」清楚得多 —— 一屏只看一件事。
+
+   配色：导航用比内容区深一档的底（--chat 而非 --sidebar），
+   否则两者几乎同色，看着像一整块、分不清边界。 */
 .set-wrap{display:flex;height:100%;min-height:0}
-.set-nav{flex:0 0 152px;border-right:1px solid var(--line);padding:8px;
-  display:flex;flex-direction:column;gap:2px;overflow-y:auto;background:var(--sidebar)}
+.set-nav{flex:0 0 152px;padding:10px 8px;
+  display:flex;flex-direction:column;gap:2px;overflow-y:auto;
+  background:var(--surface);border-right:1px solid var(--line)}
+[data-theme="dark"] .set-nav{background:#141518}
 .set-nav-item{display:flex;align-items:center;gap:9px;width:100%;padding:9px 11px;
   border-radius:8px;font-size:var(--fs-md);color:var(--text-2);text-align:left;
   transition:background .12s,color .12s}
@@ -466,7 +471,7 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .set-nav-item svg{flex:0 0 auto;opacity:.85}
 .set-nav-item.on svg{opacity:1}
 
-.set-body{flex:1;min-width:0;overflow-y:auto;padding:24px 30px 40px}
+.set-body{flex:1;min-width:0;overflow-y:auto;padding:26px 34px 44px;background:var(--card)}
 .set-inner{max-width:720px}   /* 限宽，右侧留白，长行更好读 */
 
 .set-h{font-size:var(--fs-xl);font-weight:500;color:var(--text);margin:0 0 4px}
@@ -755,3 +760,45 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .plain.facts li.doubt-only{color:var(--text-2)}
 .plain.facts li.doubt-only .dtag{margin-left:0;margin-right:7px}
 [data-theme="dark"] .dtag{background:rgba(239,159,39,.14);color:#ef9f27}
+
+/* ================= 设置页细调 =================
+   下面这些是 .set-inner 作用域内的覆盖，不影响右侧配置面板里的同名类。 */
+
+/* 开关：旧 .sw 有 width:calc(50% - 2px)（给"两列开关网格"用的），
+   在表单行里会把开关压成半宽、挤到下一行。这里恢复成固定尺寸。 */
+.set-inner .sw{width:auto;flex:0 0 auto;gap:0}
+.set-inner .sw i{width:36px;height:20px;border-radius:10px}
+.set-inner .sw i::after{width:16px;height:16px;left:2px;top:2px}
+.set-inner .sw input:checked + i::after{transform:translateX(16px)}
+
+/* 间距：原来 13px 上下 padding 太挤，行与行像贴在一起。
+   改成 16px 并给分隔线留出呼吸感。 */
+.set-inner .srow{padding:16px 0;gap:24px}
+.set-inner .srow + .srow{border-top:1px solid var(--line);border-bottom:0}
+.set-inner .srow:last-child{border-bottom:0}
+.set-inner .srow-label{font-size:var(--fs-md);font-weight:500;color:var(--text)}
+.set-inner .srow-desc{margin-top:4px;color:var(--text-3)}
+
+/* 分组之间留白更大，用背景区分而不是只靠一条线 */
+.set-inner .set-sec{margin-top:24px;padding-top:20px}
+.set-inner .set-sec:first-of-type{margin-top:0;padding-top:0;border-top:0}
+
+/* 标题区：加大和正文的距离 */
+.set-inner .set-h{font-size:var(--fs-xl);margin-bottom:6px}
+.set-inner .set-sub{margin-bottom:22px}
+
+/* 输入框与文本域：底色用纯白 + 细边框，比灰底更干净 */
+.set-inner .inp{background:var(--card);border-color:var(--line-strong);border-radius:8px;height:36px}
+.set-inner .inp:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+.set-inner .ta{background:var(--card);border-color:var(--line-strong);border-radius:9px;
+  padding:11px 13px;font-size:var(--fs-md);min-height:76px}
+.set-inner .ta:focus{border-color:var(--accent);box-shadow:0 0 0 3px var(--accent-soft)}
+
+/* 示例按钮稍微大一点，别再像个小标签 */
+.set-inner .preset-btn{height:21px;padding:0 8px;font-size:var(--fs-2xs);border-radius:6px}
+
+/* 只读信息行：整体压低对比，一眼看出不可改 */
+.set-inner .srow.readonly{padding:13px 0}
+.set-inner .srow.readonly .srow-label{font-weight:400;color:var(--text-2)}
+.set-inner .srow.readonly .srow-val{font-size:var(--fs-sm);color:var(--text-2);
+  font-variant-numeric:tabular-nums}
