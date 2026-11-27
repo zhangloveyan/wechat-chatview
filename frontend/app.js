@@ -1627,10 +1627,15 @@
       if (cur !== null) out += renderPart(cur, buf);
       if (out) return out;
     }
-    // 无标记：整段转义，空行分段
-    return '<h4>总结</h4>' + src.split(/\n{2,}/).map(function (p) {
+    /* 最后兜底：纯文本。三条重试都没拿到结构化结果时走这里。
+       要点：内容一定完整显示，保留换行；再加一句说明，
+       免得用户以为是自己哪里配错了。 */
+    var plain = src.split(/\n{2,}/).map(function (p) {
       return esc(p).replace(/\n/g, "<br>");
     }).join("<br><br>");
+    return '<div class="sec"><div class="sec-h">原始输出</div>' +
+      '<div class="rawnote">本次未能整理成结构化格式，以下为模型原始输出，内容完整。</div>' +
+      '<div class="rawtext">' + plain + "</div></div>";
   }
 
   /* 一个段落怎么渲染。「重点内容」走可折叠分组，其余保持平铺。 */

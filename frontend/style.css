@@ -704,3 +704,8 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .lkw{font-size:var(--fs-xs);color:var(--text-2);line-height:1.45}
 
 .empty-q{font-size:var(--fs-xs);color:var(--text-3);padding:8px 0}
+
+/* 纯文本兜底：内容完整显示 + 一句说明，避免用户以为出错 */
+.rawnote{font-size:var(--fs-2xs);color:var(--text-3);background:var(--chip);
+  border-radius:7px;padding:7px 9px;margin-bottom:9px;line-height:1.5}
+.rawtext{font-size:var(--fs-sm);color:var(--text);line-height:1.75;word-break:break-word}

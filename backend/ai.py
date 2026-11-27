@@ -275,10 +275,7 @@ def call_model(prompt: str, cfg: dict | None = None, timeout: float | None = Non
                json_mode: bool = False) -> dict:
     """调用 /chat/completions，返回 {text, model, usage, ms}。
 
-    json_mode=True 时会带 response_format={"type":"json_object"}，
-    让模型只吐 JSON，省掉"从一堆解释文字里抠 JSON"的麻烦。
-    已实测当前服务商支持；支持的厂商会忽略未知字段不会报错，
-    但为稳妥起见调用方应自行兜底（解析失败退回文本渲染）。
+    json_mode 只作为调用方的意图标记，当前不发送 response_format —— 见函数内注释。
     """
     cfg = cfg or load_config()
     key = (cfg.get("apiKey") or "").strip()
@@ -299,8 +296,10 @@ def call_model(prompt: str, cfg: dict | None = None, timeout: float | None = Non
         "temperature": float(cfg.get("temperature", 0.3)),
         "stream": False,
     }
-    if json_mode:
-        body["response_format"] = {"type": "json_object"}
+    # 不再发 response_format。实测这个服务商开了之后偶尔会把参数本身当内容返回
+    # （{"type":"json_object","content":"..."}），而靠提示词约束同样能得到纯 JSON，
+    # 两次实测都是直接以 { 开头。少一个参数就少一个坑。
+    # json_mode 参数保留，供调用方表达意图，也方便将来换服务商时启用。
     headers = {"Content-Type": "application/json"}
     if key:
         headers["Authorization"] = f"Bearer {key}"
@@ -343,6 +342,52 @@ def call_model(prompt: str, cfg: dict | None = None, timeout: float | None = Non
         "usage": data.get("usage") or {},
         "ms": int((time.time() - t0) * 1000),
     }
+
+
+def _looks_like_summary_json(text: str) -> bool:
+    """粗略判断返回是不是我们想要的 JSON 结构。
+
+    只做形状检查，不做字段校验 —— 字段缺失由前端渲染层兜底，
+    这里的目标是判断"要不要重试"，判太严会导致无谓重试。
+    """
+    t = (text or "").strip()
+    if not t.startswith("{"):
+        return False
+    try:
+        obj = json.loads(t)
+    except ValueError:
+        return False
+    if not isinstance(obj, dict):
+        return False
+    if isinstance(obj.get("conclusion"), list) or isinstance(obj.get("groups"), list):
+        return True
+    # 包装结构：{"type":"json_object","content":"..."}，也算"拿到了东西但不理想"
+    return False
+
+
+def call_summary(prompt: str, cfg: dict | None = None,
+                 timeout: float | None = None, retries: int = 1) -> dict:
+    """总结专用调用：最多 1 次正常 + retries 次加强语气重试。
+
+    为什么不用 while：重试次数必须是常量上限，否则模型一直返回非 JSON
+    就会无限循环烧钱。这里用 range 写死。
+
+    第二次重试会在末尾追加一句更强硬的格式要求 —— 第一次保持原样，
+    避免无谓改变上下文。
+    """
+    last = None
+    for attempt in range(retries + 1):
+        text_prompt = prompt
+        if attempt > 0:
+            text_prompt = (prompt + "\n\n【格式重申】只输出 JSON 对象本身，"
+                           "不要 markdown 代码块，不要在 JSON 前后写任何说明文字。")
+        got = call_model(text_prompt, cfg=cfg, timeout=timeout, json_mode=True)
+        last = got
+        got["attempts"] = attempt + 1
+        got["structured"] = _looks_like_summary_json(got.get("text", ""))
+        if got["structured"]:
+            return got
+    return last          # 全部失败也返回最后一次结果，让上层走纯文本兜底
 
 
 def test_connection() -> dict:

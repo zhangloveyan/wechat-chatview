@@ -1509,7 +1509,7 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         if not items:
             return True, "时间窗内没有消息，跳过"
         prompt = build_prompt(name, items, task.get("prompt") or "")
-        got = ai.call_model(prompt, json_mode=wants_json(prompt))
+        got = ai.call_summary(prompt) if wants_json(prompt) else ai.call_model(prompt)
         rec = {
             "id": f"r{int(time.time() * 1000)}",
             "sid": sid, "name": name,
@@ -1711,7 +1711,7 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         if len(prompt) > 400_000:
             raise HTTPException(413, "内容过长，请缩小时间范围")
         try:
-            got = ai.call_model(prompt, json_mode=wants_json(prompt))
+            got = ai.call_summary(prompt) if wants_json(prompt) else ai.call_model(prompt)
         except ai.AIError as exc:
             log.warn(f"[ai] 总结失败 {exc.code}: {exc.message}")
             return JSONResponse({"error": exc.code, "message": exc.message},
