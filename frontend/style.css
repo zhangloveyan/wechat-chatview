@@ -459,15 +459,23 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
    配色：导航用比内容区深一档的底（--chat 而非 --sidebar），
    否则两者几乎同色，看着像一整块、分不清边界。 */
 .set-wrap{display:flex;height:100%;min-height:0}
-.set-nav{flex:0 0 152px;padding:10px 8px;
-  display:flex;flex-direction:column;gap:2px;overflow-y:auto;
-  background:var(--surface);border-right:1px solid var(--line)}
-[data-theme="dark"] .set-nav{background:#141518}
-.set-nav-item{display:flex;align-items:center;gap:9px;width:100%;padding:9px 11px;
-  border-radius:8px;font-size:var(--fs-md);color:var(--text-2);text-align:left;
-  transition:background .12s,color .12s}
+/* 导航列：白底 + 项间细分割线。
+   原来整列铺灰底，看着像一块色块压在左边；改成分割线更像"列表"。 */
+.set-nav{flex:0 0 152px;padding:12px 8px;
+  display:flex;flex-direction:column;overflow-y:auto;
+  background:var(--card);border-right:1px solid var(--line)}
+.set-nav-item{position:relative;display:flex;align-items:center;gap:9px;width:100%;
+  padding:11px 11px;border-radius:8px;font-size:var(--fs-md);color:var(--text-2);
+  text-align:left;transition:background .12s,color .12s}
+/* 项与项之间的分割线：用 ::before 画在顶部，两侧留 4px，
+   不像 border 那样顶到边缘 */
+.set-nav-item + .set-nav-item::before{content:"";position:absolute;
+  left:4px;right:4px;top:0;height:1px;background:var(--line)}
 .set-nav-item:hover{background:var(--chip);color:var(--text)}
+/* 选中项：绿底圆角块，上下不留分割线 */
 .set-nav-item.on{background:var(--accent);color:#fff;font-weight:500}
+.set-nav-item.on::before,
+.set-nav-item.on + .set-nav-item::before{display:none}
 .set-nav-item svg{flex:0 0 auto;opacity:.85}
 .set-nav-item.on svg{opacity:1}
 
@@ -802,3 +810,46 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .set-inner .srow.readonly .srow-label{font-weight:400;color:var(--text-2)}
 .set-inner .srow.readonly .srow-val{font-size:var(--fs-sm);color:var(--text-2);
   font-variant-numeric:tabular-nums}
+
+/* ================= .btn 基础按钮 =================
+   之前漏写了这个类 —— 大模型页的「测试连通」「保存」是无样式裸按钮。
+   注意 .ghost 是别处在用的旧按钮类，这里用 .btn 区分。 */
+.btn{display:inline-flex;align-items:center;justify-content:center;
+  height:36px;padding:0 20px;border:1px solid var(--line-strong);border-radius:8px;
+  font-size:var(--fs-md);color:var(--text-2);background:var(--card);
+  transition:border-color .12s,color .12s,background .12s}
+.btn:hover{border-color:var(--accent-line);color:var(--accent-ink);background:var(--accent-soft)}
+.btn.primary{border-color:var(--accent);background:var(--accent);color:#fff;font-weight:500}
+.btn.primary:hover{background:var(--accent-ink);border-color:var(--accent-ink);color:#fff}
+.btn:disabled{opacity:.5;cursor:not-allowed}
+
+/* ================= 模型状态卡片 =================
+   放在大模型页顶部，显示"我现在用的是哪个模型、密钥存了没、上次测试通不通"。
+   比让用户自己去下面几个输入框里翻要快。 */
+.model-state{display:flex;align-items:center;gap:12px;padding:12px 14px;
+  border:1px solid var(--accent-line);border-radius:10px;
+  background:var(--accent-soft);margin-bottom:20px}
+.model-state.warn{border-color:#e0a13a;background:rgba(224,161,58,.1)}
+.model-state.err{border-color:#e24b4a;background:rgba(226,75,74,.1)}
+.ms-dot{width:8px;height:8px;border-radius:50%;background:var(--accent);flex:0 0 auto}
+.model-state.warn .ms-dot{background:#e0a13a}
+.model-state.err .ms-dot{background:#e24b4a}
+.ms-main{flex:1;min-width:0}
+.ms-k{font-size:var(--fs-2xs);color:var(--accent-ink);line-height:1.4}
+.model-state.warn .ms-k{color:#8a5a10}
+.model-state.err .ms-k{color:#a32d2d}
+.ms-v{font-size:var(--fs-md);font-weight:500;color:var(--text);line-height:1.4;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ms-side{flex:0 0 auto;text-align:right;display:flex;flex-direction:column;gap:2px}
+.ms-side span{font-size:var(--fs-2xs);color:var(--text-3);line-height:1.4}
+[data-theme="dark"] .model-state.warn{border-color:#8a6a20;background:rgba(224,161,58,.12)}
+[data-theme="dark"] .model-state.err{border-color:#8a3535;background:rgba(226,75,74,.12)}
+[data-theme="dark"] .model-state.warn .ms-k{color:#e0a13a}
+[data-theme="dark"] .model-state.err .ms-k{color:#ff8a8a}
+
+/* 提示词输入框：给足高度让内容基本一次看全。
+   实测默认提示词 1624 字 / 59 行，在 720px 宽下需要约 1390px。
+   设置页本身有滚动条，所以直接把框拉高到内容高度是可行的 ——
+   用户一进来就看到全文，不用在小窗里反复滚。
+   1400px 覆盖绝大多数情况；万一内容更长，框内部再滚。 */
+.set-inner textarea#gPrompt{min-height:1400px;height:auto}

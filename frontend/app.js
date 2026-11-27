@@ -42,6 +42,7 @@
     generating: false,   // 生成中：防重复点击 + 让 UI 显示忙碌态
     uiDefaults: null,    // 后端下发的默认配置（过滤词库/定时值等），null = 用最小兜底
     uiPrompt: "",        // 后端下发的默认提示词
+    aiTestResult: null,   // 上次「测试连通」结果 {ok, ms}，存内存
     pollTimer: null,
     sessionStatus: "loading"
   };
@@ -2288,9 +2289,13 @@
         });
         var d = await resp.json().catch(function () { return {}; });
         if (resp.ok && d && d.ok) {
+          st.aiTestResult = { ok: true, ms: d.ms || 0 };
+          updateModelState(null);   // 把测试结果显示在状态卡片上
           toast("连接正常 · " + (d.model || "") + " · " + (d.ms || 0) + "ms");
         } else {
           var why = (d && (d.message || d.code)) || ("HTTP " + resp.status);
+          st.aiTestResult = { ok: false, ms: 0 };
+          updateModelState(null);
           toast("连接失败：" + why);
         }
       } catch (e) {
@@ -2357,6 +2362,44 @@
     $("cfModel").value = p.model;
     $("footModel").textContent = p.model;
   }
+  /* 大模型状态卡片。三件事：哪个模型、密钥存没存、上次测试通不通。
+     测试结果存内存（st.aiTestResult），刷新后回到「未测试」——
+     存 localStorage 反而会让过期结果误导人。 */
+  function updateModelState(cfg) {
+    var box = $("modelState");
+    if (!box) return;
+    var model = (cfg && cfg.model) || $("cfModel").value || "";
+    var base = (cfg && cfg.baseUrl) || $("cfBase").value || "";
+    var hasKey = !!(cfg && cfg.hasKey);
+
+    box.classList.remove("warn", "err");
+    $("msModel").textContent = model || "未配置模型";
+    $("msHost").textContent = base.replace(/^https?:\/\//, "").replace(/\/.*$/, "") || "—";
+    $("msKey").textContent = hasKey ? "密钥已保存" : "密钥未保存";
+
+    if (!model) {
+      box.classList.add("err");
+      $("msTitle").textContent = "尚未配置";
+      return;
+    }
+    if (!hasKey) {
+      box.classList.add("warn");
+      $("msTitle").textContent = "缺少密钥";
+      return;
+    }
+    var t = st.aiTestResult;
+    if (!t) {
+      $("msTitle").textContent = "当前已配置 · 未测试";
+    } else if (t.ok) {
+      $("msTitle").textContent = "当前已配置 · 连接正常 " + t.ms + "ms";
+      $("msKey").textContent = "密钥已保存";
+    } else {
+      box.classList.add("err");
+      $("msTitle").textContent = "当前已配置 · 上次测试失败";
+      $("msKey").textContent = "密钥已保存";
+    }
+  }
+
   async function loadAiConfig() {
     if (!snapshot) { applyPreset(); return; }
     try {
@@ -2385,6 +2428,7 @@
       if (typeof d.hasKey === "boolean" && d.hasKey) $("cfKey").placeholder = "已保存（留空则不修改）";
       // 只有服务端没给 base/model 时才用预设补齐
       if (!$("cfBase").value) applyPreset();
+      updateModelState(d);
     } catch (e) {
       applyPreset();   // 接口失败，退回本地兜底，保证界面可用
     }
