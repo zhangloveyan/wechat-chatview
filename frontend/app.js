@@ -1552,11 +1552,17 @@
         groups.map(function (g) { return groupHtml(g); }).join("") + "</div>";
     }
 
+    /* 段落顺序（用户指定）：
+         一句话结论 → 重点内容 → 数字与事实 → 可以尝试
+         → 实用小技巧 → 避坑 → 存疑 → 高价值链接
+       存疑放靠后：它是"需要自己再确认"的补充，不该挡在主内容前面。
+       链接放最后：通常只是备查，不是主干。 */
     out += listSec("数字与事实", arr(o.facts), "facts");
-    // 「机会与活动」已并入 actions（本质都是"要我做什么"，分两段必重复）
-    out += listSec("需要我决定或行动", arr(o.actions), "actions");
+    // 「机会与活动」已并入 actions（本质都是"可以做的事"，分两段必重复）
+    out += listSec("可以尝试", arr(o.actions), "actions");
+    out += listSec("实用小技巧", arr(o.tips), "tips");
+    out += listSec("避坑", arr(o.risks), "risks");
     out += listSec("存疑", arr(o.doubts), "doubts");
-    // 「可以略过」已删除 —— 每期都是"跳过表情寒暄"，没有信息量
 
     var links = Array.isArray(o.links) ? o.links.filter(function (x) { return x && x.url; }) : [];
     if (links.length) {
@@ -1566,9 +1572,6 @@
             esc(l.url) + "</a>" + (l.what ? '<span class="lkw">' + esc(l.what) + "</span>" : "") + "</div>";
         }).join("") + "</div></div>";
     }
-
-    out += listSec("实用小技巧", arr(o.tips), "tips");
-    out += listSec("避坑", arr(o.risks), "risks");
 
     return out || '<div class="sec"><div class="sec-h">总结</div><div class="empty-q">这次没有可展示的内容</div></div>';
   }
@@ -1630,8 +1633,9 @@
        两套都留着 —— 历史结果用旧段落，不能因为改了模板就显示错乱。
        顺序有讲究：长名放前面，否则「一句话结论」会被「结论」先匹配走。 */
     var marks = [
-      "一句话结论", "重点内容", "数字与事实", "需要我决定或行动的", "需要我行动",
-      "可以略过", "高价值链接", "实用小技巧", "避坑", "机会与活动", "机会 / 活动",
+      "一句话结论", "重点内容", "数字与事实", "可以尝试", "可以做的",
+      "需要我决定或行动的", "需要我行动", "可以略过", "高价值链接",
+      "实用小技巧", "避坑", "机会与活动", "机会 / 活动",
       "存疑", "关键数据", "待办", "待确认", "结论",
       "客户需求", "报价与条件", "我方承诺", "待我回复",
       "决策", "分工", "时间节点", "待跟进",
