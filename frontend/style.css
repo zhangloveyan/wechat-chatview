@@ -452,22 +452,46 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .mini-btn{height:30px;padding:0 10px;border:1px solid var(--line);border-radius:6px;font-size:var(--fs-xs);color:var(--text-2);background:var(--card);white-space:nowrap;flex:0 0 auto}
 .mini-btn:hover{border-color:var(--accent-line);color:var(--accent-ink)}
 
-/* 设置页：左右两列，各自纵向堆叠。
-   原来是 2 列自动排，第 3 行右边会空出一块（第 5 个卡片之后没内容）。
-   改成显式两列后，左列 4 张卡片、右列 1 张大模型，不会留洞。 */
-.set-grid{display:grid;grid-template-columns:1fr 1fr;gap:10px;align-items:start}
-/* 两列各自按内容自然高度，顶部对齐、间距一致。
-   不做等高 —— 卡片被拉开会撑出一堆空白，反而难看。 */
-.set-col{display:flex;flex-direction:column;gap:10px;min-width:0;align-self:start}
-.set-card{border:1px solid var(--line);border-radius:9px;background:var(--card);padding:12px 13px;display:flex;flex-direction:column;gap:8px}
-.set-h{display:flex;align-items:center;justify-content:space-between;font-size:var(--fs-sm);font-weight:600}
-.set-h .hint{font-size:var(--fs-2xs);color:var(--text-3);font-weight:400}
-.field{display:flex;flex-direction:column;gap:4px}
-.field label{font-size:var(--fs-xs);color:var(--text-2);display:flex;justify-content:space-between}
-.row{display:flex;gap:6px;align-items:center}
-.row .ghost{flex:1}
-.set-card .ta{min-height:74px;font-size:var(--fs-sm)}
-.set-card .inp{height:33px;font-size:var(--fs-sm)}
+/* ================= 设置页：左导航 + 右详情 =================
+   参考微信设置页的组织方式：左边竖向分组，右边就是这组的详情。
+   比原来「5 张卡片挤在一屏」清楚得多 —— 一屏只看一件事。 */
+.set-wrap{display:flex;height:100%;min-height:0}
+.set-nav{flex:0 0 152px;border-right:1px solid var(--line);padding:8px;
+  display:flex;flex-direction:column;gap:2px;overflow-y:auto;background:var(--sidebar)}
+.set-nav-item{display:flex;align-items:center;gap:9px;width:100%;padding:9px 11px;
+  border-radius:8px;font-size:var(--fs-md);color:var(--text-2);text-align:left;
+  transition:background .12s,color .12s}
+.set-nav-item:hover{background:var(--chip);color:var(--text)}
+.set-nav-item.on{background:var(--accent);color:#fff;font-weight:500}
+.set-nav-item svg{flex:0 0 auto;opacity:.85}
+.set-nav-item.on svg{opacity:1}
+
+.set-body{flex:1;min-width:0;overflow-y:auto;padding:24px 30px 40px}
+.set-inner{max-width:720px}   /* 限宽，右侧留白，长行更好读 */
+
+.set-h{font-size:var(--fs-xl);font-weight:500;color:var(--text);margin:0 0 4px}
+.set-sub{font-size:var(--fs-xs);color:var(--text-3);margin:0 0 16px;line-height:1.55}
+.set-sec{border-top:1px solid var(--line);padding-top:16px;margin-top:18px}
+.set-sec:first-of-type{border-top:0;padding-top:0;margin-top:0}
+
+/* 表单行：左标签 + 右控件 */
+.srow{display:flex;align-items:flex-start;gap:20px;padding:13px 0;border-bottom:1px solid var(--line)}
+.srow:last-child{border-bottom:0}
+.srow-main{flex:1;min-width:0}
+.srow-label{font-size:var(--fs-md);color:var(--text);line-height:1.5}
+.srow-desc{font-size:var(--fs-2xs);color:var(--text-3);line-height:1.5;margin-top:3px}
+.srow-ctl{flex:0 0 auto;display:flex;align-items:center;gap:8px;padding-top:1px}
+.srow-val{font-size:var(--fs-md);color:var(--text-2);white-space:nowrap}
+.srow-mono{font-size:var(--fs-xs);color:#185fa5;word-break:break-all;
+  max-width:320px;text-align:right;line-height:1.5}
+.srow.readonly .srow-label{color:var(--text-2)}
+.srow.readonly .srow-val{font-size:var(--fs-sm);color:var(--text-3)}
+.tag-readonly{font-size:var(--fs-2xs);color:var(--text-3);border:1px solid var(--line-strong);
+  border-radius:4px;padding:0 5px;line-height:15px;margin-left:6px;font-weight:400}
+.srow-acts{display:flex;gap:8px;justify-content:flex-end;padding-top:16px}
+
+.inp.w120{width:120px}
+.inp.w180{width:180px}
 input[type=range]{width:100%;-webkit-appearance:none;appearance:none;height:16px;background:transparent;padding:0;border:0;outline:0}
 input[type=range]::-webkit-slider-runnable-track{height:4px;border-radius:2px;background:var(--track)}
 input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;appearance:none;width:13px;height:13px;margin-top:-4.5px;border-radius:50%;background:var(--accent);border:2px solid var(--panel);box-shadow:0 1px 3px rgba(0,0,0,.25);cursor:pointer}
@@ -591,14 +615,18 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 /* 入口展开态：变绿，一眼看出当前状态 */
 .collapse-entry.on{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent-ink)}
 
-/* ---------- 设置页：外观分段按钮 ---------- */
+/* ---------- 外观分段按钮 ----------
+   新结构里 .seg 是包裹按钮的容器，按钮本身不再 flex:1（会撑满整行）。
+   旧写法把 .seg 当按钮用，两者靠父容器区分。 */
 .seg-row{display:flex;gap:6px}
-.seg{display:inline-flex;align-items:center;gap:6px;flex:1;justify-content:center;
-  height:32px;border:1px solid var(--line);border-radius:8px;background:var(--card);
-  font-size:var(--fs-sm);color:var(--text-2);
+.set-inner .seg{display:flex;gap:8px}
+.set-inner .seg > button{display:inline-flex;align-items:center;gap:6px;justify-content:center;
+  height:34px;padding:0 20px;border:1px solid var(--line);border-radius:8px;
+  background:var(--card);font-size:var(--fs-md);color:var(--text-2);
   transition:border-color .12s,color .12s,background .12s}
-.seg:hover{border-color:var(--accent-line);color:var(--accent-ink)}
-.seg.on{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent-ink);font-weight:500}
+.set-inner .seg > button:hover{border-color:var(--accent-line);color:var(--accent-ink)}
+.set-inner .seg > button.on{border-color:var(--accent-line);background:var(--accent-soft);
+  color:var(--accent-ink);font-weight:500}
 
 /* ---------- 提示词「示例」按钮与预制浮层 ---------- */
 .preset-btn{margin-left:6px;padding:0 6px;height:18px;border-radius:5px;

@@ -1350,6 +1350,28 @@
     $("gPrompt").value = g.prompt;
     $("gSchedTime").value = g.schedTime;
     $("gSchedRange").value = g.schedRange;
+    loadWechatInfo();
+  }
+
+  /* 「外观」里的只读信息：客户端版本、数据目录。
+     取不到就留「—」，不报错、不阻塞页面。 */
+  var wxInfoLoaded = false;
+  async function loadWechatInfo() {
+    if (!snapshot) {
+      $("wxVersion").textContent = "演示模式";
+      $("wxDataDir").textContent = "—";
+      return;
+    }
+    if (wxInfoLoaded) return;
+    try {
+      var d = await readAPI("/api/wechat/info");
+      $("wxVersion").textContent = (d && d.version) || "—";
+      $("wxDataDir").textContent = (d && d.dataDir) || "—";
+      wxInfoLoaded = true;
+    } catch (e) {
+      $("wxVersion").textContent = "—";
+      $("wxDataDir").textContent = "—";
+    }
   }
 
   /* ================= 日历 ================= */
@@ -2203,6 +2225,19 @@
         document.documentElement.dataset.theme = n;
         LS.set("chatview.theme", n);
         markThemePick();
+      });
+    });
+
+    /* 设置页左导航切换。一次绑定管所有项，不依赖 DOM 顺序。 */
+    document.querySelectorAll(".set-nav-item").forEach(function (b) {
+      b.addEventListener("click", function () {
+        document.querySelectorAll(".set-nav-item").forEach(function (x) { x.classList.remove("on"); });
+        b.classList.add("on");
+        document.querySelectorAll("#settingsPage .pane").forEach(function (p) { p.hidden = true; });
+        var target = document.getElementById(b.dataset.pane);
+        if (target) target.hidden = false;
+        var body = $("setBody");
+        if (body) body.scrollTop = 0;
       });
     });
     markThemePick();

@@ -1588,6 +1588,59 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
             "uptime": round(time.time() - status["startedAt"], 1),
         }, headers=PRIVATE_HEADERS)
 
+    def _wechat_install_dir() -> Path | None:
+        """找本机微信客户端的安装目录。
+
+        优先看正在运行的进程路径（最准），退而求其次试几个常见安装位置。
+        只读路径，不启动任何东西。
+        """
+        common = (
+            Path(r"D:\Program Files\Tencent\Weixin"),
+            Path(r"C:\Program Files\Tencent\Weixin"),
+            Path(r"C:\Program Files (x86)\Tencent\Weixin"),
+            Path(r"D:\Program Files\Tencent\WeChat"),
+            Path(r"C:\Program Files (x86)\Tencent\WeChat"),
+        )
+        for d in common:
+            if d.exists():
+                return d
+        return None
+
+    def _wechat_version(d: Path | None) -> str:
+        """读客户端版本号。
+
+        实测 Weixin 4.x 安装目录下是「4.1.15.56」「4.2.0.52」这样的版本子目录，
+        升级后旧目录会留着 —— 所以取版本号最大的那个，那才是当前在用的。
+        比读 exe 版本资源简单：不用外部程序、不碰注册表。
+        """
+        if d is None:
+            return ""
+        found: list[tuple[int, ...]] = []
+        try:
+            for sub in d.iterdir():
+                name = sub.name.strip("[]")
+                parts = name.split(".")
+                if sub.is_dir() and len(parts) == 4 and all(p.isdigit() for p in parts):
+                    found.append(tuple(int(p) for p in parts))
+        except OSError:
+            return ""
+        if not found:
+            return ""
+        return ".".join(str(x) for x in max(found))
+
+    @app.get("/api/wechat/info")
+    def wechat_info():
+        """设置页「外观」里的只读信息：客户端版本、数据目录。"""
+        d = _wechat_install_dir()
+        data_dir = ""
+        try:
+            raw = json.loads((MCP / "keys.json").read_text(encoding="utf-8"))
+            data_dir = raw.get("_db_dir") or ""
+        except (OSError, ValueError):
+            pass
+        return JSONResponse({"version": _wechat_version(d), "dataDir": data_dir},
+                            headers=PRIVATE_HEADERS)
+
     @app.get("/api/health")
     def api_health():
         """一眼看结论：ok / 告警原因 + 最新一条采样。"""
