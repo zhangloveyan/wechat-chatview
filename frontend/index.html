@@ -341,13 +341,25 @@
               <section class="pane" id="pane-prompt" hidden>
                 <h2 class="set-h">提示词</h2>
                 <p class="set-sub">可被单群覆盖 · 留空则使用这里的默认值</p>
+
+                <!-- 预制模板：原来是浮层，但这一页是全屏的，浮层反而挡视线。
+                     改成页面内的可折叠面板，展开后平铺三个模板。 -->
+                <div class="preset-panel">
+                  <button class="preset-toggle" id="presetToggle" type="button">
+                    <span>预制模板</span>
+                    <span class="pt-arrow">展开 ▾</span>
+                  </button>
+                  <div class="preset-list" id="presetList" hidden></div>
+                </div>
+
                 <div class="set-sec">
-                  <div class="srow-label">
-                    全局提示词
-                    <button class="preset-btn" data-preset-for="gPrompt">示例</button>
+                  <div class="srow-label">全局提示词</div>
+                  <textarea class="ta prompt-big" id="gPrompt" spellcheck="false"></textarea>
+                  <div class="ta-hint">变量：<code>{name}</code> <code>{date}</code> <code>{count}</code></div>
+                  <div class="srow-acts">
+                    <button class="btn" id="resetPrompt">恢复默认</button>
+                    <button class="btn primary" id="savePrompt">保存提示词</button>
                   </div>
-                  <textarea class="ta" id="gPrompt" spellcheck="false"></textarea>
-                  <div class="ta-hint">变量：<code>{name}</code> <code>{date}</code> <code>{count}</code>　　点「示例」可从预制模板套用</div>
                 </div>
               </section>
 
@@ -380,7 +392,7 @@
 
               <section class="pane" id="pane-model" hidden>
                 <h2 class="set-h">大模型</h2>
-                <p class="set-sub">保存到服务端，所有群共用这一套配置</p>
+                <p class="set-sub">保存在本机 config/ai_config.json，所有群共用这一套配置</p>
 
                 <!-- 当前状态：一眼看清"现在用的是哪个模型、密钥存了没、上次测试通不通"。
                      比让用户自己去下面几个输入框里翻要快。 -->

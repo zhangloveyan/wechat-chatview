@@ -459,27 +459,21 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
    配色：导航用比内容区深一档的底（--chat 而非 --sidebar），
    否则两者几乎同色，看着像一整块、分不清边界。 */
 .set-wrap{display:flex;height:100%;min-height:0}
-/* 导航列：白底 + 项间细分割线。
-   原来整列铺灰底，看着像一块色块压在左边；改成分割线更像"列表"。 */
-.set-nav{flex:0 0 152px;padding:12px 8px;
-  display:flex;flex-direction:column;overflow-y:auto;
+/* 导航列：白底、无项间分割线。
+   分割线试过，和背景色太接近、看着像脏边，去掉更干净。
+   宽度从 152 加到 200 —— 152 时"定时默认值"几乎贴边，很局促。 */
+.set-nav{flex:0 0 200px;padding:14px 10px;
+  display:flex;flex-direction:column;gap:2px;overflow-y:auto;
   background:var(--card);border-right:1px solid var(--line)}
-.set-nav-item{position:relative;display:flex;align-items:center;gap:9px;width:100%;
-  padding:11px 11px;border-radius:8px;font-size:var(--fs-md);color:var(--text-2);
+.set-nav-item{display:flex;align-items:center;gap:10px;width:100%;
+  padding:11px 13px;border-radius:8px;font-size:var(--fs-md);color:var(--text-2);
   text-align:left;transition:background .12s,color .12s}
-/* 项与项之间的分割线：用 ::before 画在顶部，两侧留 4px，
-   不像 border 那样顶到边缘 */
-.set-nav-item + .set-nav-item::before{content:"";position:absolute;
-  left:4px;right:4px;top:0;height:1px;background:var(--line)}
 .set-nav-item:hover{background:var(--chip);color:var(--text)}
-/* 选中项：绿底圆角块，上下不留分割线 */
 .set-nav-item.on{background:var(--accent);color:#fff;font-weight:500}
-.set-nav-item.on::before,
-.set-nav-item.on + .set-nav-item::before{display:none}
 .set-nav-item svg{flex:0 0 auto;opacity:.85}
 .set-nav-item.on svg{opacity:1}
 
-.set-body{flex:1;min-width:0;overflow-y:auto;padding:26px 34px 44px;background:var(--card)}
+.set-body{flex:1;min-width:0;overflow-y:auto;padding:28px 40px 48px;background:var(--card)}
 .set-inner{max-width:720px}   /* 限宽，右侧留白，长行更好读 */
 
 .set-h{font-size:var(--fs-xl);font-weight:500;color:var(--text);margin:0 0 4px}
@@ -853,3 +847,27 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
    用户一进来就看到全文，不用在小窗里反复滚。
    1400px 覆盖绝大多数情况；万一内容更长，框内部再滚。 */
 .set-inner textarea#gPrompt{min-height:1400px;height:auto}
+
+/* ================= 提示词页：预制模板内嵌面板 =================
+   这一页本来就占满右边，用浮层会挡住正在编辑的文本框。
+   改成页内可折叠面板，展开后平铺三个模板。 */
+.preset-panel{margin-bottom:18px;border:1px solid var(--line);border-radius:10px;
+  background:var(--card);overflow:hidden}
+.preset-toggle{display:flex;align-items:center;justify-content:space-between;
+  width:100%;padding:11px 14px;font-size:var(--fs-md);color:var(--text-2);
+  text-align:left;transition:background .12s}
+.preset-toggle:hover{background:var(--chip);color:var(--text)}
+.pt-arrow{font-size:var(--fs-2xs);color:var(--text-3)}
+.preset-list{padding:0 8px 8px;display:flex;flex-direction:column;gap:6px}
+.plist-item{display:block;width:100%;padding:10px 12px;border-radius:8px;
+  border:1px solid var(--line);background:var(--card);text-align:left;
+  transition:border-color .12s,background .12s}
+.plist-item:hover{border-color:var(--accent-line);background:var(--accent-soft)}
+.pl-label{display:block;font-size:var(--fs-md);color:var(--text);font-weight:500}
+.plist-item:hover .pl-label{color:var(--accent-ink)}
+.pl-desc{display:block;font-size:var(--fs-2xs);color:var(--text-3);margin-top:2px;line-height:1.45}
+
+/* 提示词输入框：高度贴合内容，一屏看全。
+   用 calc(100vh - X) 只能得到 520px，而内容需要 1388px，看不全。
+   改成用 JS 按内容自适应（见 autoSizePrompt），CSS 只给个保底高度。 */
+.set-inner textarea#gPrompt{min-height:520px}

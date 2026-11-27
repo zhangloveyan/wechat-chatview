@@ -43,6 +43,7 @@
     uiDefaults: null,    // 后端下发的默认配置（过滤词库/定时值等），null = 用最小兜底
     uiPrompt: "",        // 后端下发的默认提示词
     aiTestResult: null,   // 上次「测试连通」结果 {ok, ms}，存内存
+    aiHasKey: false,      // 服务端是否已保存密钥（接口返回过之后记住）
     pollTimer: null,
     sessionStatus: "loading"
   };
@@ -241,8 +242,27 @@
       prompt: st.uiPrompt || UI_FALLBACK.prompt,
     };
   }
+  /* 全局配置落 localStorage。
+     之前只存内存，刷新页面就回到后端默认值 —— 用户改的词库、定时时间、
+     提示词全都白改。这里补上持久化。 */
+  function persistGcfg() {
+    try { LS.set("chatview.gcfg", JSON.stringify(st.gcfg || {})); } catch (e) {}
+  }
+
+  function loadGcfg() {
+    try {
+      var raw = LS.get("chatview.gcfg", "");
+      if (!raw) return null;
+      var o = JSON.parse(raw);
+      return (o && typeof o === "object") ? o : null;
+    } catch (e) { return null; }
+  }
+
   function gcfg() {
-    if (!st.gcfg) st.gcfg = defaultGlobalCfg();
+    if (!st.gcfg) {
+      var saved = loadGcfg();
+      st.gcfg = saved ? Object.assign(defaultGlobalCfg(), saved) : defaultGlobalCfg();
+    }
     return st.gcfg;
   }
   function cfgOf(sid) {
@@ -1341,6 +1361,16 @@
     $("cfgSchedLast").textContent = cfg.last ? "上次运行：" + cfg.last : "上次运行：暂无记录";
   }
 
+  /* 提示词框自适应高度：按 scrollHeight 撑开，让默认提示词一屏看全。
+     提示词有 1600 多字 / 59 行，固定高度要么看不全、要么留大片空白。 */
+  function autoSizePrompt() {
+    var ta = $("gPrompt");
+    if (!ta) return;
+    ta.style.height = "auto";
+    // +4 避免出现一条没用的滚动条
+    ta.style.height = Math.max(520, ta.scrollHeight + 4) + "px";
+  }
+
   function fillGlobalCfg() {
     var g = gcfg();
     $("gSys").checked = !!g.sys;
@@ -1351,6 +1381,7 @@
     $("gPrompt").value = g.prompt;
     $("gSchedTime").value = g.schedTime;
     $("gSchedRange").value = g.schedRange;
+    autoSizePrompt();
     loadWechatInfo();
   }
 
@@ -2239,17 +2270,65 @@
         if (target) target.hidden = false;
         var body = $("setBody");
         if (body) body.scrollTop = 0;
+        /* 提示词框要等它可见了才算得准高度 —— 元素 hidden 时 scrollHeight
+           是 0 或不完整，所以在切到这一页时重算一次。 */
+        if (b.dataset.pane === "pane-prompt") autoSizePrompt();
       });
     });
     markThemePick();
 
-    // 提示词「示例」按钮：两处共用同一个浮层
-    document.querySelectorAll(".preset-btn").forEach(function (b) {
-      b.addEventListener("click", function (e) {
-        e.stopPropagation();
-        showPresetPop(b);
+    /* 提示词页的预制模板：页面内可折叠面板（不再是浮层）。
+       这一页本来就占满右边，浮层会挡住正在编辑的文本框。 */
+    var pt = $("presetToggle");
+    if (pt) {
+      pt.addEventListener("click", async function () {
+        var list = $("presetList");
+        var arrow = pt.querySelector(".pt-arrow");
+        var open = list.hidden;
+        if (open && !list.dataset.loaded) {
+          var data = await loadPresets();
+          var items = (data && data.items) || [];
+          list.innerHTML = items.length
+            ? items.map(function (it, i) {
+                return '<button class="plist-item" data-pi="' + i + '">' +
+                  '<span class="pl-label">' + esc(it.label) + "</span>" +
+                  '<span class="pl-desc">' + esc(it.desc) + "</span></button>";
+              }).join("")
+            : '<div class="empty-q">模板加载失败</div>';
+          list.dataset.loaded = "1";
+          list.addEventListener("click", function (e) {
+            var b = e.target.closest("[data-pi]");
+            if (!b) return;
+            var it = items[Number(b.dataset.pi)];
+            if (!it) return;
+            $("gPrompt").value = it.text;
+            autoSizePrompt();
+            toast("已套用「" + it.label + "」，记得点保存");
+          });
+        }
+        list.hidden = !open;
+        arrow.textContent = open ? "收起 ▴" : "展开 ▾";
       });
-    });
+    }
+
+    /* 保存 / 恢复默认。原来提示词跟着「保存」按钮一起写，
+       但那个按钮在大模型页，用户在提示词页改完找不到保存入口。 */
+    var sp = $("savePrompt");
+    if (sp) {
+      sp.addEventListener("click", function () {
+        var g = gcfg();
+        g.prompt = $("gPrompt").value;
+        persistGcfg();
+        toast("提示词已保存");
+      });
+    }
+    var rp = $("resetPrompt");
+    if (rp) {
+      rp.addEventListener("click", function () {
+        $("gPrompt").value = st.uiPrompt || "";
+        toast("已恢复默认提示词，记得点保存");
+      });
+    }
 
     $("jumpBtn").addEventListener("click", function () { $("chatBody").scrollTop = $("chatBody").scrollHeight; });
 
@@ -2311,6 +2390,7 @@
       g.words = $("gWords").checked; g.non = $("gNon").checked;
       g.wordList = $("gWordsTa").value.split(/[\s,，\n]+/).filter(Boolean);
       g.prompt = $("gPrompt").value;
+      persistGcfg();
       saveAiConfig();
       toast("全局设置已保存");
     });
@@ -2368,9 +2448,14 @@
   function updateModelState(cfg) {
     var box = $("modelState");
     if (!box) return;
+    /* 注意：测试连通按钮调这里时传的是 null。
+       不能写成 (cfg && cfg.hasKey) —— cfg 为 null 时会得到 false，
+       于是明明存了密钥也显示「缺少密钥」（这就是之前的 bug）。
+       改成：有 cfg 就用 cfg 的值，没有就沿用上次已知的状态。 */
     var model = (cfg && cfg.model) || $("cfModel").value || "";
     var base = (cfg && cfg.baseUrl) || $("cfBase").value || "";
-    var hasKey = !!(cfg && cfg.hasKey);
+    if (cfg && typeof cfg.hasKey === "boolean") st.aiHasKey = cfg.hasKey;
+    var hasKey = !!st.aiHasKey;
 
     box.classList.remove("warn", "err");
     $("msModel").textContent = model || "未配置模型";
