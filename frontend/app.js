@@ -1553,9 +1553,10 @@
     }
 
     out += listSec("数字与事实", arr(o.facts), "facts");
+    // 「机会与活动」已并入 actions（本质都是"要我做什么"，分两段必重复）
     out += listSec("需要我决定或行动", arr(o.actions), "actions");
     out += listSec("存疑", arr(o.doubts), "doubts");
-    out += listSec("可以略过", arr(o.skip), "skip");
+    // 「可以略过」已删除 —— 每期都是"跳过表情寒暄"，没有信息量
 
     var links = Array.isArray(o.links) ? o.links.filter(function (x) { return x && x.url; }) : [];
     if (links.length) {
@@ -1568,7 +1569,6 @@
 
     out += listSec("实用小技巧", arr(o.tips), "tips");
     out += listSec("避坑", arr(o.risks), "risks");
-    out += listSec("机会与活动", arr(o.events), "events");
 
     return out || '<div class="sec"><div class="sec-h">总结</div><div class="empty-q">这次没有可展示的内容</div></div>';
   }

@@ -644,13 +644,15 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 /* ================= 结构化总结渲染 ================= */
 .res-body .sec{margin-bottom:14px}
 .res-body .sec:last-child{margin-bottom:0}
-.res-body .sec-h{font-size:var(--fs-2xs);color:var(--text-3);letter-spacing:.5px;
-  margin-bottom:7px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+/* 段落标题。原来是 12px 浅灰（当注释处理），现在当标题：14px 深色 500 字重。
+   层次靠字重和颜色区分，不靠把字号压小 —— 结果区整体比聊天区小一档正是这个毛病。 */
+.res-body .sec-h{font-size:var(--fs-md);font-weight:500;color:var(--text);
+  letter-spacing:0;margin-bottom:8px;padding-bottom:5px;border-bottom:1px solid var(--line)}
 
 /* 一句话结论：每条独立一行，编号单独成列 */
 .concl{display:flex;flex-direction:column;gap:7px}
-.concl-row{display:flex;gap:8px;align-items:flex-start;font-size:var(--fs-md);line-height:1.6}
-.concl-n{flex:0 0 auto;color:var(--accent-ink);font-weight:500;font-size:var(--fs-sm);padding-top:1px}
+.concl-row{display:flex;gap:9px;align-items:flex-start;font-size:var(--fs-lg);line-height:1.65}
+.concl-n{flex:0 0 auto;color:var(--accent-ink);font-weight:500;font-size:var(--fs-md);padding-top:2px}
 .concl-t{flex:1;min-width:0;color:var(--text)}
 
 /* 分组卡片 */
@@ -661,10 +663,10 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .grp-head:hover{background:var(--chip)}
 .grp.open .grp-head{background:var(--accent-soft)}
 .grp-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
-.grp-title{font-size:var(--fs-md);font-weight:500;color:var(--text);line-height:1.4}
+.grp-title{font-size:var(--fs-lg);font-weight:500;color:var(--text);line-height:1.4}
 .grp.open .grp-title{color:var(--accent-ink)}
 /* 摘要只给一行，超出省略；模型按 20 字写，够用 */
-.grp-sum{font-size:var(--fs-xs);color:var(--text-3);line-height:1.45;
+.grp-sum{font-size:var(--fs-sm);color:var(--text-2);line-height:1.45;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .grp-tog{flex:0 0 auto;font-size:var(--fs-2xs);color:var(--text-3);white-space:nowrap;
   padding:2px 6px;border-radius:5px;margin-top:1px}
@@ -680,15 +682,15 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .qi{position:relative;padding:8px 0 8px 14px}
 .qi + .qi{border-top:1px dashed var(--line)}
 .qi-meta{display:flex;align-items:baseline;gap:7px;margin-bottom:3px}
-.qi-who{font-size:var(--fs-2xs);color:#185fa5;font-weight:500}
+.qi-who{font-size:var(--fs-xs);color:#185fa5;font-weight:500}
 .qi-date{font-size:var(--fs-2xs);color:var(--text-3)}
-.qi-quote{font-size:var(--fs-sm);color:var(--text);line-height:1.6;word-break:break-word}
-.qi-why{font-size:var(--fs-2xs);color:var(--text-3);line-height:1.55;margin-top:3px}
+.qi-quote{font-size:var(--fs-md);color:var(--text);line-height:1.65;word-break:break-word}
+.qi-why{font-size:var(--fs-sm);color:var(--text-2);line-height:1.6;margin-top:4px}
 
 /* 普通列表 */
 .plain{margin:0;padding:0;list-style:none}
-.plain li{position:relative;padding:4px 0 4px 12px;font-size:var(--fs-sm);
-  line-height:1.6;color:var(--text);word-break:break-word}
+.plain li{position:relative;padding:5px 0 5px 12px;font-size:var(--fs-md);
+  line-height:1.65;color:var(--text);word-break:break-word}
 .plain li::before{content:"";position:absolute;left:2px;top:12px;width:4px;height:4px;
   border-radius:50%;background:var(--text-3);opacity:.6}
 .plain.facts li{font-variant-numeric:tabular-nums}
@@ -701,7 +703,7 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .lk{font-size:var(--fs-2xs);color:#185fa5;text-decoration:none;
   word-break:break-all;line-height:1.4}
 .lk:hover{text-decoration:underline}
-.lkw{font-size:var(--fs-xs);color:var(--text-2);line-height:1.45}
+.lkw{font-size:var(--fs-sm);color:var(--text-2);line-height:1.5}
 
 .empty-q{font-size:var(--fs-xs);color:var(--text-3);padding:8px 0}
 
