@@ -1557,12 +1557,16 @@
          → 实用小技巧 → 避坑 → 存疑 → 高价值链接
        存疑放靠后：它是"需要自己再确认"的补充，不该挡在主内容前面。
        链接放最后：通常只是备查，不是主干。 */
-    out += listSec("数字与事实", arr(o.facts), "facts");
+    /* 数字与事实 + 存疑合并成一段。
+       两者本质是同一批信息的两个状态：确定的 / 还没确认的。
+       分成两段会让同一个数字出现两次（facts 写"21 美元"、doubts 写
+       "17.99 是否存在"），用户要来回对照。
+       现在一段内先列确定的数据，未确认的跟在后面并标「存疑」。 */
+    out += factsSec(arr(o.facts), arr(o.doubts));
     // 「机会与活动」已并入 actions（本质都是"可以做的事"，分两段必重复）
     out += listSec("可以尝试", arr(o.actions), "actions");
     out += listSec("实用小技巧", arr(o.tips), "tips");
     out += listSec("避坑", arr(o.risks), "risks");
-    out += listSec("存疑", arr(o.doubts), "doubts");
 
     var links = Array.isArray(o.links) ? o.links.filter(function (x) { return x && x.url; }) : [];
     if (links.length) {
@@ -1574,6 +1578,21 @@
     }
 
     return out || '<div class="sec"><div class="sec-h">总结</div><div class="empty-q">这次没有可展示的内容</div></div>';
+  }
+
+  /* 数字与事实 + 存疑 合成一段。
+     先列确定的数据，再列未确认的（带「存疑」小标签）。
+     都为空时整段不显示。 */
+  function factsSec(facts, doubts) {
+    if (!facts.length && !doubts.length) return "";
+    var li = facts.map(function (t) {
+      return "<li>" + esc(t) + "</li>";
+    }).join("");
+    li += doubts.map(function (t) {
+      return '<li class="doubt"><span class="dtag">存疑</span>' + esc(t) + "</li>";
+    }).join("");
+    return '<div class="sec"><div class="sec-h">数字与事实</div>' +
+      '<ul class="plain facts">' + li + "</ul></div>";
   }
 
   /* 普通列表段。没有内容就整段不显示（不输出「无」占位，省空间）。 */
