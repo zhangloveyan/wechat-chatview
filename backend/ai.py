@@ -174,6 +174,22 @@ PROMPT_PRESETS = [
     {"key": "client",  "label": "客户对接",         "desc": "偏重需求、报价、承诺和待回复事项",   "text": PROMPT_CLIENT},
 ]
 
+# 前端的默认配置也从这里下发，不再在前端写死一份。
+# 单一数据源的好处：改默认值只动这一处，前后端不会打架。
+UI_DEFAULTS = {
+    "sys": True,
+    "noise": True,
+    "words": True,
+    "non": False,
+    "wordList": ["限时", "扫码", "领券", "加微信", "招聘", "拼团", "转发", "砍价"],
+    "schedTime": "23:30",
+    "schedRange": "当天 00:00 至今",
+    # 噪音判定：这些整句消息视为无意义（"收到""好的"之类）。
+    # 原来是前端写死的正则，用户改不了；现在跟 wordList 一样可配置。
+    "noisePattern": "^(收到|好的|好|嗯+|哦+|在吗|ok|okay|1)$",
+    "schedRangeOptions": ["当天 00:00 至今", "昨天全天", "近三天"],
+}
+
 # 系统提示只做"别输出成一坨"的最低约束，具体判断标准在上面的用户提示里。
 SYSTEM_PROMPT = (
     "你是聊天记录整理助手。用户会给你一段聊天记录和整理要求。\n"
@@ -206,7 +222,11 @@ def load_config() -> dict:
 
 
 def public_config(cfg: dict | None = None) -> dict:
-    """给前端看的版本：绝不回明文 key，只回有没有。"""
+    """给前端看的版本：绝不回明文 key，只回有没有。
+
+    presets 带上完整信息（baseUrl + model），前端就不用自己再存一份服务商表 ——
+    以后加服务商只改这里的 PRESETS，不用再同步前端。单一数据源。
+    """
     cfg = cfg or load_config()
     return {
         "provider": cfg.get("provider", "deepseek"),
@@ -214,7 +234,8 @@ def public_config(cfg: dict | None = None) -> dict:
         "model": cfg.get("model", ""),
         "temperature": cfg.get("temperature", 0.3),
         "hasKey": bool((cfg.get("apiKey") or "").strip()),
-        "presets": {k: v["model"] for k, v in PRESETS.items()},
+        "presets": {k: {"base": v["baseUrl"], "model": v["model"]}
+                    for k, v in PRESETS.items()},
     }
 
 

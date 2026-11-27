@@ -40,6 +40,8 @@
     currentResult: {},
     genTimer: null,
     generating: false,   // 生成中：防重复点击 + 让 UI 显示忙碌态
+    uiDefaults: null,    // 后端下发的默认配置（过滤词库/定时值等），null = 用最小兜底
+    uiPrompt: "",        // 后端下发的默认提示词
     pollTimer: null,
     sessionStatus: "loading"
   };
@@ -207,18 +209,35 @@
   }
 
   /* ================= 配置 ================= */
+  /* 全局默认配置 = 后端下发的 UI_DEFAULTS。
+     前端不再硬编码业务默认值（过滤词库、定时时间、噪音正则等），
+     只保留一份"后端完全连不上时也能跑"的最小兜底。
+     这样改默认值只需动 backend/ai.py 一处。 */
+  var UI_FALLBACK = {
+    sys: true, noise: true, words: true, non: false,
+    wordList: [],
+    schedTime: "23:30",
+    schedRange: "当天 00:00 至今",
+    noisePattern: "^(收到|好的|好|嗯+|哦+|在吗|ok|okay|1)$",
+    schedRangeOptions: ["当天 00:00 至今", "昨天全天", "近三天"],
+    prompt: "请总结以上聊天记录，输出简洁可读的中文要点。",
+  };
+
   function defaultGlobalCfg() {
+    var d = st.uiDefaults || {};
+    var src = Object.keys(d).length ? d : UI_FALLBACK;
     return {
-      sys: true, noise: true, words: true, non: false,
-      wordList: ["限时", "扫码", "领券", "加微信", "招聘", "拼团", "转发", "砍价"],
-      /* 不再在前端硬编码整份提示词。
-         原因：提示词有「后端 ai.PROMPT_FILTER」和「前端兜底」两份，
-         改一处忘另一处已经出过三次事故（生成结果格式不对、没有折叠）。
-         现在改成启动时从 /api/ai/prompt-presets 拉后端那份，前端只留
-         一句能用的最简提示，保证后端连不上时也不至于完全不能生成。 */
-      prompt: "请总结以上聊天记录，输出简洁可读的中文要点。",
-      schedTime: "23:30",
-      schedRange: "当天 00:00 至今"
+      sys: src.sys !== false,
+      noise: src.noise !== false,
+      words: src.words !== false,
+      non: !!src.non,
+      wordList: Array.isArray(src.wordList) ? src.wordList.slice() : [],
+      noisePattern: src.noisePattern || UI_FALLBACK.noisePattern,
+      schedTime: src.schedTime || "23:30",
+      schedRange: src.schedRange || "当天 00:00 至今",
+      schedRangeOptions: Array.isArray(src.schedRangeOptions)
+        ? src.schedRangeOptions.slice() : UI_FALLBACK.schedRangeOptions.slice(),
+      prompt: st.uiPrompt || UI_FALLBACK.prompt,
     };
   }
   function gcfg() {
@@ -996,6 +1015,9 @@
   window.__chatviewDebug = {
     normBody: function (t) { return normBody(t); },
     renderGroups: function (lines) { return renderGroups(lines); },
+    gcfg: function () { return gcfg(); },
+    presets: function () { return PRESETS; },
+    uiDefaults: function () { return st.uiDefaults; },
   };
 
   function renderResult(streamText) {
@@ -1437,7 +1459,10 @@
       if (cfg.non && NON_TEXT.indexOf(m.kind) >= 0) { dropped.non++; return; }
       if (m.kind === "system") { out.push(m); return; }
       var t = (m.text || "").trim();
-      if (cfg.noise && /^(收到|好的|好|嗯+|哦+|在吗|ok|okay|1)$/i.test(t)) { dropped.noise++; return; }
+      /* 噪音判定：正则来自配置（后端 UI_DEFAULTS.noisePattern），
+         不再写死在前端 —— 之前用户改不了这条规则，只能改过滤词，
+         两套逻辑不一致。 */
+      if (cfg.noise && noiseRe(cfg).test(t)) { dropped.noise++; return; }
       if (cfg.words && cfg.wordList.length) {
         for (var i = 0; i < cfg.wordList.length; i++) {
           if (cfg.wordList[i] && (m.text || "").indexOf(cfg.wordList[i]) >= 0) { dropped.words++; return; }
@@ -1640,6 +1665,14 @@
     return '<div class="sec"><div class="sec-h">原始输出</div>' +
       '<div class="rawnote">本次未能整理成结构化格式，以下为模型原始输出，内容完整。</div>' +
       '<div class="rawtext">' + plain + "</div></div>";
+  }
+
+  /* 把配置里的噪音正则字符串编译成 RegExp，编译失败就退回默认。
+     每次调用都建新对象不好，但 buildPayload 不是高频路径，够用且不会踩 lastIndex。 */
+  function noiseRe(cfg) {
+    var pat = (cfg && cfg.noisePattern) || UI_FALLBACK.noisePattern;
+    try { return new RegExp(pat, "i"); }
+    catch (e) { return new RegExp(UI_FALLBACK.noisePattern, "i"); }
   }
 
   /* 一个段落怎么渲染。「重点内容」走可折叠分组，其余保持平铺。 */
@@ -2236,13 +2269,13 @@
   }
 
   /* ================= 模型配置 ================= */
-  var PRESETS = {
+  /* 服务商预设由后端 /api/ai/config 下发（含 base 和 model）。
+     前端只在"后端完全连不上"时用这一份最小兜底，避免白屏。
+     加服务商只改 backend/ai.py 的 PRESETS，前端不用动。 */
+  var PRESETS_FALLBACK = {
     deepseek: { base: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-    zhipu: { base: "https://open.bigmodel.cn/api/paas/v4", model: "glm-4-plus" },
-    kimi: { base: "https://api.moonshot.cn/v1", model: "moonshot-v1-32k" },
-    openai: { base: "https://api.openai.com/v1", model: "gpt-4o-mini" },
-    ollama: { base: "http://127.0.0.1:11434/v1", model: "qwen2.5:14b" }
   };
+  var PRESETS = PRESETS_FALLBACK;
   function applyPreset() {
     var p = PRESETS[$("cfProvider").value];
     if (!p) return;
@@ -2251,22 +2284,36 @@
     $("footModel").textContent = p.model;
   }
   async function loadAiConfig() {
-    applyPreset();
-    if (!snapshot) return;
+    if (!snapshot) { applyPreset(); return; }
     try {
       var resp = await fetch("/api/ai/config", { cache: "no-store" });
-      if (!resp.ok) return;
+      if (!resp.ok) { applyPreset(); return; }
       var d = await resp.json();
-      if (!d || typeof d !== "object") return;
-      if (d.provider && PRESETS[d.provider]) {
-        $("cfProvider").value = d.provider;
-        applyPreset();
+      if (!d || typeof d !== "object") { applyPreset(); return; }
+
+      // 服务商表由后端下发；下发失败才退回前端兜底那一份
+      if (d.presets && typeof d.presets === "object" && Object.keys(d.presets).length) {
+        PRESETS = d.presets;
       }
-      if (typeof d.baseUrl === "string") $("cfBase").value = d.baseUrl;
-      if (typeof d.model === "string") { $("cfModel").value = d.model; $("footModel").textContent = d.model; }
-      if (typeof d.temperature === "number") { $("cfTemp").value = d.temperature; $("cfTempV").textContent = d.temperature; }
+      /* 顺序很重要：先把服务端保存的值填进输入框，最后才调 applyPreset。
+         原来是无条件先 applyPreset() 再异步取配置 —— 请求慢或失败时，
+         输入框会停在预设默认值上，用户会以为自己的配置丢了。 */
+      if (d.provider) $("cfProvider").value = d.provider;
+      if (typeof d.baseUrl === "string" && d.baseUrl) $("cfBase").value = d.baseUrl;
+      if (typeof d.model === "string" && d.model) {
+        $("cfModel").value = d.model;
+        $("footModel").textContent = d.model;
+      }
+      if (typeof d.temperature === "number") {
+        $("cfTemp").value = d.temperature;
+        $("cfTempV").textContent = d.temperature;
+      }
       if (typeof d.hasKey === "boolean" && d.hasKey) $("cfKey").placeholder = "已保存（留空则不修改）";
-    } catch (e) { /* 接口不存在则忽略 */ }
+      // 只有服务端没给 base/model 时才用预设补齐
+      if (!$("cfBase").value) applyPreset();
+    } catch (e) {
+      applyPreset();   // 接口失败，退回本地兜底，保证界面可用
+    }
   }
   async function saveAiConfig() {
     if (!snapshot) { toast("演示模式不保存到服务端"); return; }
@@ -2630,7 +2677,11 @@
     bind();
     // 先从后端拿提示词模板，再加载会话 —— 保证第一次生成就用对格式
     loadPresets().then(function (d) {
-      if (d && d["default"]) gcfg().prompt = d["default"];
+      if (!d) return;
+      if (d["default"]) st.uiPrompt = d["default"];
+      if (d.defaults && typeof d.defaults === "object") st.uiDefaults = d.defaults;
+      // 重建全局配置：此时才拿到后端的默认值
+      st.gcfg = null;
     }).catch(function () {}).then(function () {
       return loadPersisted();
     }).then(function () {

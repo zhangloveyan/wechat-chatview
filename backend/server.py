@@ -1678,7 +1678,9 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         前后端不会各存一份导致不一致。
         """
         return JSONResponse({"items": ai.PROMPT_PRESETS,
-                             "default": ai.PROMPT_FILTER},
+                             "default": ai.PROMPT_FILTER,
+                             # 前端所有默认配置一起下发，前端不再自己存一份
+                             "defaults": ai.UI_DEFAULTS},
                             headers=PRIVATE_HEADERS)
 
     @app.post("/api/ai/config")

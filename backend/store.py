@@ -209,9 +209,10 @@ class Scheduler:
 
 
 def range_window(kind: str, now: datetime | None = None) -> tuple[int, int]:
-    """把前端的范围选项翻成 (起始毫秒, 结束毫秒)。
+    """把范围标识翻成 (起始毫秒, 结束毫秒)。
 
-    前端选项原文："当天 00:00 至今" / "昨天全天" / "近三天"
+    优先用稳定的 key（today / yesterday / 3d）。中文文案是历史遗留的传法，
+    继续兼容 —— 但新增范围请用 key，别再用中文串，文案一改就断。
     """
     now = now or datetime.now()
     today = now.replace(hour=0, minute=0, second=0, microsecond=0)
