@@ -1583,13 +1583,29 @@
   /* 数字与事实 + 存疑 合成一段。
      先列确定的数据，再列未确认的（带「存疑」小标签）。
      都为空时整段不显示。 */
+  /* 数字与事实。
+     facts 每条可以是字符串（旧格式）或 {text, doubt} 对象（新格式）。
+     有 doubt 的，把 [存疑：…] 内联跟在数字后面 —— 这样读者看一行就知道
+     「这个数是多少、哪里还没确认」，不用再跳到别处对照。
+     挂不到具体数字上的争议仍走 doubts，跟在列表末尾。 */
   function factsSec(facts, doubts) {
     if (!facts.length && !doubts.length) return "";
-    var li = facts.map(function (t) {
-      return "<li>" + esc(t) + "</li>";
+    var li = facts.map(function (f) {
+      var text, doubt;
+      if (f && typeof f === "object") {
+        text = String(f.text || "").trim();
+        doubt = String(f.doubt || "").trim();
+      } else {
+        text = String(f || "").trim();
+        doubt = "";
+      }
+      if (!text) return "";
+      return "<li>" + esc(text) +
+        (doubt ? '<span class="dtag">存疑：' + esc(doubt) + "</span>" : "") +
+        "</li>";
     }).join("");
     li += doubts.map(function (t) {
-      return '<li class="doubt"><span class="dtag">存疑</span>' + esc(t) + "</li>";
+      return '<li class="doubt-only"><span class="dtag">存疑</span>' + esc(t) + "</li>";
     }).join("");
     return '<div class="sec"><div class="sec-h">数字与事实</div>' +
       '<ul class="plain facts">' + li + "</ul></div>";
