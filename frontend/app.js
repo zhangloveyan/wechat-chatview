@@ -1456,9 +1456,132 @@
       .replace(/\{count\}/g, String(items.length)) + "\n\n---\n" + lines.join("\n");
   }
 
+  /* ================= 结构化总结（JSON） =================
+     模型按字段输出，前端按字段渲染，不依赖文本解析。
+     任何一步失败都返回 null，由调用方退回 Markdown 渲染。 */
+
+  function parseSummaryJson(src) {
+    var t = String(src || "").trim();
+    if (!t) return null;
+    // 剥掉 ```json ``` 包裹
+    var fence = t.match(/^```(?:json)?\s*([\s\S]*?)\s*```$/i);
+    if (fence) t = fence[1].trim();
+    // 模型偶尔在前后加解释文字，取第一个 { 到最后一个 }
+    var i = t.indexOf("{"), j = t.lastIndexOf("}");
+    if (i < 0 || j <= i) return null;
+    var body = t.slice(i, j + 1);
+    var obj;
+    try { obj = JSON.parse(body); } catch (e) { return null; }
+    if (!obj || typeof obj !== "object") return null;
+    // 至少要有 conclusion 或 groups，否则不像我们的 schema，交回 Markdown 渲染
+    var hasA = Array.isArray(obj.conclusion) && obj.conclusion.length;
+    var hasB = Array.isArray(obj.groups) && obj.groups.length;
+    if (!hasA && !hasB) return null;
+    return obj;
+  }
+
+  function arr(v) {
+    if (Array.isArray(v)) return v.filter(function (x) { return x != null && String(x).trim() !== ""; });
+    if (typeof v === "string" && v.trim()) return [v.trim()];
+    return [];
+  }
+
+  var NUM_MARK = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩"];
+
+  function renderJsonSummary(o) {
+    var out = "";
+
+    /* 一句话结论：每条独立一行，前面加 ①②③。
+       原来是挤成一整段，编号混在句子里不好扫读。 */
+    var concl = arr(o.conclusion);
+    if (concl.length) {
+      out += '<div class="sec"><div class="sec-h">一句话结论</div><div class="concl">' +
+        concl.map(function (t, i) {
+          return '<div class="concl-row"><span class="concl-n">' +
+            (NUM_MARK[i] || (i + 1) + ".") + '</span><span class="concl-t">' +
+            esc(t) + "</span></div>";
+        }).join("") + "</div></div>";
+    }
+
+    // 重点内容：按事件分组，可折叠
+    var groups = Array.isArray(o.groups) ? o.groups : [];
+    if (groups.length) {
+      out += '<div class="sec"><div class="sec-h">重点内容</div>' +
+        groups.map(function (g) { return groupHtml(g); }).join("") + "</div>";
+    }
+
+    out += listSec("数字与事实", arr(o.facts), "facts");
+    out += listSec("需要我决定或行动", arr(o.actions), "actions");
+    out += listSec("存疑", arr(o.doubts), "doubts");
+    out += listSec("可以略过", arr(o.skip), "skip");
+
+    var links = Array.isArray(o.links) ? o.links.filter(function (x) { return x && x.url; }) : [];
+    if (links.length) {
+      out += '<div class="sec"><div class="sec-h">高价值链接</div><div class="linklist">' +
+        links.map(function (l) {
+          return '<div class="linkrow"><a class="lk" href="' + esc(l.url) + '" target="_blank" rel="noreferrer">' +
+            esc(l.url) + "</a>" + (l.what ? '<span class="lkw">' + esc(l.what) + "</span>" : "") + "</div>";
+        }).join("") + "</div></div>";
+    }
+
+    out += listSec("实用小技巧", arr(o.tips), "tips");
+    out += listSec("避坑", arr(o.risks), "risks");
+    out += listSec("机会与活动", arr(o.events), "events");
+
+    return out || '<div class="sec"><div class="sec-h">总结</div><div class="empty-q">这次没有可展示的内容</div></div>';
+  }
+
+  /* 普通列表段。没有内容就整段不显示（不输出「无」占位，省空间）。 */
+  function listSec(title, items, cls) {
+    if (!items.length) return "";
+    return '<div class="sec"><div class="sec-h">' + esc(title) + "</div>" +
+      '<ul class="plain ' + (cls || "") + '">' +
+      items.map(function (t) { return "<li>" + esc(t) + "</li>"; }).join("") +
+      "</ul></div>";
+  }
+
+  /* 一个事件分组：标题 + 一行摘要 + 可折叠的原话列表。 */
+  function groupHtml(g) {
+    if (!g || typeof g !== "object") return "";
+    var title = String(g.title || "").trim();
+    var sum = String(g.summary || "").trim();
+    var items = Array.isArray(g.items) ? g.items.filter(function (x) { return x && (x.quote || x.who); }) : [];
+    if (!title && !items.length) return "";
+    var body = items.map(function (it) {
+      var who = String(it.who || "发言人未标注").trim();
+      var date = String(it.date || "").trim();
+      var quote = String(it.quote || "").trim();
+      var why = String(it.why || "").trim();
+      return '<li class="qi">' +
+        '<div class="qi-meta"><span class="qi-who">' + esc(who) + "</span>" +
+        (date ? '<span class="qi-date">' + esc(date) + "</span>" : "") + "</div>" +
+        '<div class="qi-quote">「' + esc(quote) + "」</div>" +
+        (why ? '<div class="qi-why">' + esc(why) + "</div>" : "") +
+        "</li>";
+    }).join("");
+
+    return '<div class="grp">' +
+      '<button class="grp-head" type="button" aria-expanded="false">' +
+        '<span class="grp-txt">' +
+          '<span class="grp-title">' + esc(title) + "</span>" +
+          (sum ? '<span class="grp-sum">' + esc(sum) + "</span>" : "") +
+        "</span>" +
+        '<span class="grp-tog">展开 ▾</span>' +
+      "</button>" +
+      '<div class="grp-body" hidden>' +
+        (body ? '<ul class="qlist">' + body + "</ul>" : '<div class="empty-q">这组没有原话</div>') +
+      "</div>" +
+    "</div>";
+  }
+
   function normBody(text) {
     var src = String(text || "").trim();
     if (!src) return "";
+
+    /* 首选：结构化 JSON。模型现在按字段输出，前端不用猜格式。
+       解析失败就走下面的 Markdown 兜底 —— 老结果、用户自配提示词都能显示。 */
+    var obj = parseSummaryJson(src);
+    if (obj) return renderJsonSummary(obj);
 
     /* 段落标题。前 4 个是旧模板的，后面是新的「信息过滤器」模板。
        两套都留着 —— 历史结果用旧段落，不能因为改了模板就显示错乱。

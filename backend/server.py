@@ -1402,6 +1402,20 @@ class Viewer:
         return out
 
 
+def wants_json(prompt: str) -> bool:
+    """判断这条提示词是否要求 JSON 输出。
+
+    不能无脑开 response_format —— 用户可能自己在设置里写了一套 Markdown 版提示词，
+    那时强制 JSON 会打架。
+
+    判据只用关键词，不能看有没有「{」：build_prompt 会把 {name}/{date}/{count}
+    这些占位符替换掉，而我们的模板里恰好只有占位符含花括号，替换后一个都不剩。
+    """
+    head = (prompt or "")[:2000]
+    low = head.lower()
+    return ("json" in low) or ("字段说明" in head) or ("字符串数组" in head)
+
+
 def build_prompt(session_name: str, items: list[dict], template: str) -> str:
     """和前端 buildPromptText() 保持同一种格式，这样两边的总结风格一致。
 
@@ -1464,7 +1478,7 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         if not items:
             return True, "时间窗内没有消息，跳过"
         prompt = build_prompt(name, items, task.get("prompt") or "")
-        got = ai.call_model(prompt)
+        got = ai.call_model(prompt, json_mode=wants_json(prompt))
         rec = {
             "id": f"r{int(time.time() * 1000)}",
             "sid": sid, "name": name,
@@ -1666,7 +1680,7 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         if len(prompt) > 400_000:
             raise HTTPException(413, "内容过长，请缩小时间范围")
         try:
-            got = ai.call_model(prompt)
+            got = ai.call_model(prompt, json_mode=wants_json(prompt))
         except ai.AIError as exc:
             log.warn(f"[ai] 总结失败 {exc.code}: {exc.message}")
             return JSONResponse({"error": exc.code, "message": exc.message},

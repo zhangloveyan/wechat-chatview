@@ -261,7 +261,7 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
    之前为了让右侧清楚，在这里把变量提了一档，结果左侧和中间显得弱、
    三栏不协调。现在全局阶梯已经统一到同一节奏，这层覆盖反而会造成
    右侧比别处大一档，所以去掉 —— 三栏用同一套变量。 */
-.ops{flex:0 0 396px;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden;min-width:340px;position:relative}
+.ops{flex:0 0 546px;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden;min-width:340px;position:relative}
 
 .ops-head{flex:0 0 54px;display:flex;align-items:center;gap:8px;padding:0 8px 0 12px;border-bottom:1px solid var(--line)}
 .tabs{display:flex;gap:2px;background:var(--chip);padding:3px;border-radius:8px;flex:1;max-width:200px}
@@ -640,3 +640,67 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .qlist li:last-child{border-bottom:0;padding-bottom:2px}
 .qlist .q{font-size:var(--fs-sm);color:var(--text);line-height:1.6;word-break:break-word}
 .qlist .why{font-size:var(--fs-2xs);color:var(--text-3);line-height:1.55;margin-top:3px}
+
+/* ================= 结构化总结渲染 ================= */
+.res-body .sec{margin-bottom:14px}
+.res-body .sec:last-child{margin-bottom:0}
+.res-body .sec-h{font-size:var(--fs-2xs);color:var(--text-3);letter-spacing:.5px;
+  margin-bottom:7px;padding-bottom:4px;border-bottom:1px solid var(--line)}
+
+/* 一句话结论：每条独立一行，编号单独成列 */
+.concl{display:flex;flex-direction:column;gap:7px}
+.concl-row{display:flex;gap:8px;align-items:flex-start;font-size:var(--fs-md);line-height:1.6}
+.concl-n{flex:0 0 auto;color:var(--accent-ink);font-weight:500;font-size:var(--fs-sm);padding-top:1px}
+.concl-t{flex:1;min-width:0;color:var(--text)}
+
+/* 分组卡片 */
+.grp{margin:0 0 7px;border:1px solid var(--line);border-radius:10px;background:var(--card);overflow:hidden}
+.grp.open{border-color:var(--accent-line);box-shadow:0 1px 3px rgba(7,193,96,.07)}
+.grp-head{display:flex;align-items:flex-start;gap:10px;width:100%;padding:9px 11px;
+  text-align:left;background:transparent;transition:background .12s}
+.grp-head:hover{background:var(--chip)}
+.grp.open .grp-head{background:var(--accent-soft)}
+.grp-txt{flex:1;min-width:0;display:flex;flex-direction:column;gap:3px}
+.grp-title{font-size:var(--fs-md);font-weight:500;color:var(--text);line-height:1.4}
+.grp.open .grp-title{color:var(--accent-ink)}
+/* 摘要只给一行，超出省略；模型按 20 字写，够用 */
+.grp-sum{font-size:var(--fs-xs);color:var(--text-3);line-height:1.45;
+  white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grp-tog{flex:0 0 auto;font-size:var(--fs-2xs);color:var(--text-3);white-space:nowrap;
+  padding:2px 6px;border-radius:5px;margin-top:1px}
+.grp-head:hover .grp-tog{background:var(--chip);color:var(--text-2)}
+.grp.open .grp-tog{color:var(--accent-ink)}
+
+.grp-body{padding:0 11px 10px;border-top:1px solid var(--line)}
+
+/* 原话列表：左侧竖引导线把多条收成一组 */
+.qlist{margin:0;padding:0;list-style:none;position:relative}
+.qlist::before{content:"";position:absolute;left:2px;top:9px;bottom:9px;
+  width:2px;border-radius:1px;background:var(--line-strong);opacity:.5}
+.qi{position:relative;padding:8px 0 8px 14px}
+.qi + .qi{border-top:1px dashed var(--line)}
+.qi-meta{display:flex;align-items:baseline;gap:7px;margin-bottom:3px}
+.qi-who{font-size:var(--fs-2xs);color:#185fa5;font-weight:500}
+.qi-date{font-size:var(--fs-2xs);color:var(--text-3)}
+.qi-quote{font-size:var(--fs-sm);color:var(--text);line-height:1.6;word-break:break-word}
+.qi-why{font-size:var(--fs-2xs);color:var(--text-3);line-height:1.55;margin-top:3px}
+
+/* 普通列表 */
+.plain{margin:0;padding:0;list-style:none}
+.plain li{position:relative;padding:4px 0 4px 12px;font-size:var(--fs-sm);
+  line-height:1.6;color:var(--text);word-break:break-word}
+.plain li::before{content:"";position:absolute;left:2px;top:12px;width:4px;height:4px;
+  border-radius:50%;background:var(--text-3);opacity:.6}
+.plain.facts li{font-variant-numeric:tabular-nums}
+
+/* 链接列表 */
+.linklist{display:flex;flex-direction:column;gap:8px}
+.linkrow{display:flex;flex-direction:column;gap:2px;padding-left:12px;position:relative}
+.linkrow::before{content:"";position:absolute;left:2px;top:7px;width:4px;height:4px;
+  border-radius:50%;background:var(--accent);opacity:.7}
+.lk{font-size:var(--fs-2xs);color:#185fa5;text-decoration:none;
+  word-break:break-all;line-height:1.4}
+.lk:hover{text-decoration:underline}
+.lkw{font-size:var(--fs-xs);color:var(--text-2);line-height:1.45}
+
+.empty-q{font-size:var(--fs-xs);color:var(--text-3);padding:8px 0}
