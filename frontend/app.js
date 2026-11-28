@@ -1386,7 +1386,7 @@
        点正文   → 载入右侧编辑器，查看/修改
      这样"选择"和"查看"不混淆，也不会出现「我只想看看却提示未保存」。 */
   /* ================= 提示词库 =================
-     数据全在后端（runtime/data/prompts.json），前端只做展示和操作调用。
+     数据全在后端（config/prompts.json），前端只做展示和操作调用。
      结构：
        items    [{id, label, desc, text, builtin, edited}]
        selected 当前选中的 id

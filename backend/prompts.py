@@ -7,7 +7,7 @@
   新版覆盖。所以内置模板放在代码里只读，用户的修改另存一份 overrides，
   按 id 覆盖。
 
-数据文件（runtime/data/prompts.json）：
+数据文件（config/prompts.json）：
     {
       "selected": "filter",          # 当前选中哪个，一个字符串
       "overrides": {"minutes": "…"}, # 内置模板改过的内容，键是内置 id
@@ -25,7 +25,9 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-DATA_PATH = HERE.parent / "runtime" / "data" / "prompts.json"
+# 配置类数据统一放 config/：用户主动设定的规则（提示词、定时任务、模型）。
+# runtime/data/ 只留系统产生的内容（生成结果、界面折叠状态）。
+DATA_PATH = HERE.parent / "config" / "prompts.json"
 
 DEFAULT_SELECTED = "filter"
 

@@ -175,7 +175,7 @@ PROMPT_CLIENT = (
 )
 
 # 内置提示词模板（只读，随代码更新）。
-# 用户的修改存在 runtime/data/prompts.json 的 overrides 里，按 key 覆盖，
+# 用户的修改存在 config/prompts.json 的 overrides 里，按 key 覆盖，
 # 这样升级换了措辞，用户也能拿到新版；用户改过的内容也不会被冲掉。
 # 具体合并逻辑见 backend/prompts.py。
 PROMPT_PRESETS = [

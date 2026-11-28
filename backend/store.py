@@ -20,9 +20,16 @@ from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
 DATA_DIR = HERE.parent / "runtime" / "data"
+CONFIG_DIR = HERE.parent / "config"
+# 生成结果与界面状态是"数据"，留 runtime/data
 RESULTS_PATH = DATA_DIR / "results.json"
-TASKS_PATH = DATA_DIR / "tasks.json"
 COLLAPSED_PATH = DATA_DIR / "collapsed.json"
+# 定时任务是用户设的规则，和其他配置一起放 config
+TASKS_PATH = CONFIG_DIR / "tasks.json"
+
+# 两个目录都先建好，避免首次运行时写入路径不存在
+DATA_DIR.mkdir(parents=True, exist_ok=True)
+CONFIG_DIR.mkdir(parents=True, exist_ok=True)
 
 _LOCK = threading.RLock()
 
