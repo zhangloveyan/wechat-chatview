@@ -473,11 +473,12 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .set-nav{flex:0 0 138px;padding:12px 6px;
   display:flex;flex-direction:column;gap:1px;overflow-y:auto;
   background:var(--card);border-right:1px solid var(--line)}
-/* 高亮块只包住内容，不铺满整行。
-   铺满时「外观」只占 60px 宽，绿块却有 135px —— 右边空一大片，看着像长条。
-   改成 width:auto（inline-flex），绿块=图标+文字+内距，比例自然。 */
-.set-nav-item{display:inline-flex;align-self:flex-start;align-items:center;gap:8px;
-  width:auto;padding:7px 12px;border-radius:6px;font-size:var(--fs-md);
+/* 导航项定宽。上一版用了 inline-flex（width:auto），导致每项宽窄不一：
+   外观 74、过滤规则 102、定时默认值 116 —— 点起来手感不一致，
+   选中块切换时宽度会跳。
+   现在统一固定 116px（最长项内容宽），文字仍左对齐，图标起点一致。 */
+.set-nav-item{display:flex;flex:0 0 auto;align-items:center;justify-content:flex-start;
+  gap:8px;width:116px;padding:7px 12px;border-radius:6px;font-size:var(--fs-md);
   color:var(--text-2);text-align:left;transition:background .12s,color .12s}
 .set-nav-item:hover{background:var(--chip);color:var(--text)}
 .set-nav-item.on{background:var(--accent);color:#fff;font-weight:500}
