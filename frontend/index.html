@@ -318,23 +318,25 @@
                   </div>
                   <div class="srow">
                     <div class="srow-main">
-                      <div class="srow-label">过滤词</div>
-                      <div class="srow-desc">含以下任一词的消息会被跳过</div>
-                    </div>
-                    <div class="srow-ctl"><label class="sw"><input type="checkbox" id="gWords" checked><i></i></label></div>
-                  </div>
-                  <div class="srow">
-                    <div class="srow-main">
                       <div class="srow-label">排除非文本</div>
                       <div class="srow-desc">图片、语音、视频、文件等不含文字的消息</div>
                     </div>
                     <div class="srow-ctl"><label class="sw"><input type="checkbox" id="gNon"><i></i></label></div>
                   </div>
-                </div>
-                <div class="set-sec">
-                  <div class="srow-label">过滤词库</div>
-                  <textarea class="ta" id="gWordsTa" spellcheck="false"></textarea>
-                  <div class="ta-hint">空格分隔。这里改的是默认词库，单个群可在右侧覆盖。</div>
+                  <!-- 「过滤词」放最后，词库紧跟在它下面，两者成为一个块。
+                       放在中间时词库和开关隔了两项，看不出它们是一回事。 -->
+                  <div class="srow wr">
+                    <div class="srow-main">
+                      <div class="srow-label">过滤词</div>
+                      <div class="srow-desc">含以下任一词的消息会被跳过</div>
+                      <div class="wr-box">
+                        <textarea class="ta" id="gWordsTa" spellcheck="false"
+                                  placeholder="留空则使用全局词库"></textarea>
+                        <div class="ta-hint">空格分隔。留空跟随全局；填了则覆盖全局，只对这个群生效。</div>
+                      </div>
+                    </div>
+                    <div class="srow-ctl"><label class="sw"><input type="checkbox" id="gWords" checked><i></i></label></div>
+                  </div>
                 </div>
               </section>
 

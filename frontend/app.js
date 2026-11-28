@@ -270,7 +270,9 @@
       var g = gcfg();
       st.cfg[sid] = {
         sys: g.sys, noise: g.noise, words: g.words, non: g.non,
-        wordList: g.wordList.slice(),
+        /* 词库不再拷贝全局：留空数组 = 跟随全局，填了才覆盖。
+           原来在新建群配置时 copy 一份，导致之后改全局词库对这些群无效。 */
+        wordList: [],
         prompt: "",                       // 空 = 用全局
         schedOn: false,
         schedTime: g.schedTime,
@@ -280,6 +282,21 @@
     }
     return st.cfg[sid];
   }
+  /* 「过滤词」关掉时，词库框置灰 —— 否则用户以为填了就会生效。 */
+  function syncWordsBox() {
+    var on = $("gWords");
+    var row = document.querySelector('.srow.wr');
+    if (!on || !row) return;
+    row.classList.toggle("off", !on.checked);
+  }
+
+  /* 实际生效的词库：群配置填了用自己的，留空则用全局。
+     和 effectivePrompt 的做法一致，行为可预期。 */
+  function effectiveWords(cfg) {
+    if (cfg && Array.isArray(cfg.wordList) && cfg.wordList.length) return cfg.wordList;
+    return gcfg().wordList || [];
+  }
+
   function effectivePrompt(sid) {
     var c = cfgOf(sid);
     return (c.prompt && c.prompt.trim()) ? c.prompt : gcfg().prompt;
@@ -1353,6 +1370,7 @@
     $("cfgTitle").textContent = s ? s.name : "本群配置";
     Array.prototype.forEach.call(document.querySelectorAll(".cfg-sw"), function (el) { el.checked = !!cfg[el.dataset.k]; });
     $("cfgWords").value = cfg.wordList.join(" ");
+    $("cfgWords").placeholder = "留空跟随全局：" + (gcfg().wordList || []).join(" ");
     $("cfgPrompt").value = cfg.prompt || "";
     $("cfgPrompt").placeholder = gcfg().prompt;
     $("cfgSchedOn").checked = !!cfg.schedOn;
@@ -1481,6 +1499,7 @@
     $("gPrompt").value = g.prompt;
     $("gSchedTime").value = g.schedTime;
     $("gSchedRange").value = g.schedRange;
+    syncWordsBox();
     loadPmCards();          // 提示词页：模板卡片 + 字数统计
     loadWechatInfo();
   }
@@ -1617,9 +1636,10 @@
          不再写死在前端 —— 之前用户改不了这条规则，只能改过滤词，
          两套逻辑不一致。 */
       if (cfg.noise && noiseRe(cfg).test(t)) { dropped.noise++; return; }
-      if (cfg.words && cfg.wordList.length) {
-        for (var i = 0; i < cfg.wordList.length; i++) {
-          if (cfg.wordList[i] && (m.text || "").indexOf(cfg.wordList[i]) >= 0) { dropped.words++; return; }
+      var wl = effectiveWords(cfg);
+      if (cfg.words && wl.length) {
+        for (var i = 0; i < wl.length; i++) {
+          if (wl[i] && (m.text || "").indexOf(wl[i]) >= 0) { dropped.words++; return; }
         }
       }
       out.push(m);
@@ -2359,6 +2379,10 @@
         markThemePick();
       });
     });
+
+    // 「过滤词」开关联动词库置灰
+    var gw = $("gWords");
+    if (gw) gw.addEventListener("change", syncWordsBox);
 
     /* 设置页左导航切换。一次绑定管所有项，不依赖 DOM 顺序。 */
     document.querySelectorAll(".set-nav-item").forEach(function (b) {

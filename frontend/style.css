@@ -938,3 +938,12 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .pm-src{font-size:var(--fs-2xs);color:var(--text-3)}
 .pm-src b{color:var(--accent-ink);font-weight:500}
 .pm-src b:empty::before{content:"—"}
+
+/* ================= 过滤词库（挂在「过滤词」行内） =================
+   词库是「过滤词」开关的附属配置，所以放进同一行，而不是另起一段。
+   放在 srow-main 里 → 自然跟随内容列宽度，且不会挤到开关那一列。 */
+.wr-box{margin-top:12px}
+.wr-box .ta{min-height:64px;margin-bottom:0}
+.wr-box .ta-hint{margin-top:7px}
+/* 开关关掉时词库置灰：明确告诉用户"这个词库现在不起作用" */
+.srow.wr.off .wr-box{opacity:.45;pointer-events:none}
