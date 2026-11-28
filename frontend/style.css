@@ -415,7 +415,10 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .page-tabs{display:flex;gap:2px;background:var(--chip);padding:3px;border-radius:8px;margin-left:auto}
 .ptab{padding:5px 13px;border-radius:6px;font-size:var(--fs-sm);color:var(--text-2)}
 .ptab.on{background:var(--panel);color:var(--text);font-weight:500;box-shadow:var(--shadow)}
+/* 设置页要顶到边缘，所以这条 padding 只对非设置页生效。
+   原来 14/18/28 的灰边让整个设置区像"浮在灰底上的卡片"，去掉更干净。 */
 .page-body{flex:1;overflow-y:auto;padding:14px 18px 28px}
+#settingsPage .page-body{padding:0}
 .page-inner{max-width:900px}
 
 .sum-toolbar{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
@@ -462,12 +465,14 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 /* 导航列：白底、无项间分割线。
    分割线试过，和背景色太接近、看着像脏边，去掉更干净。
    宽度从 152 加到 200 —— 152 时"定时默认值"几乎贴边，很局促。 */
-.set-nav{flex:0 0 200px;padding:14px 10px;
-  display:flex;flex-direction:column;gap:2px;overflow-y:auto;
+/* 导航列。项不撑满整行 —— 左右各留 6px，绿色选中块才不会像一整条色带。
+   图标+文字整体居中：导航栏宽度够，"定时默认值"也不会挤。 */
+.set-nav{flex:0 0 200px;padding:12px 6px;
+  display:flex;flex-direction:column;gap:1px;overflow-y:auto;
   background:var(--card);border-right:1px solid var(--line)}
-.set-nav-item{display:flex;align-items:center;gap:10px;width:100%;
-  padding:11px 13px;border-radius:8px;font-size:var(--fs-md);color:var(--text-2);
-  text-align:left;transition:background .12s,color .12s}
+.set-nav-item{display:flex;align-items:center;justify-content:center;gap:8px;
+  width:100%;padding:7px 10px;border-radius:6px;font-size:var(--fs-sm);
+  color:var(--text-2);text-align:center;transition:background .12s,color .12s}
 .set-nav-item:hover{background:var(--chip);color:var(--text)}
 .set-nav-item.on{background:var(--accent);color:#fff;font-weight:500}
 .set-nav-item svg{flex:0 0 auto;opacity:.85}
@@ -627,9 +632,9 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
    旧写法把 .seg 当按钮用，两者靠父容器区分。 */
 .seg-row{display:flex;gap:6px}
 .set-inner .seg{display:flex;gap:8px}
-.set-inner .seg > button{display:inline-flex;align-items:center;gap:6px;justify-content:center;
-  height:34px;padding:0 20px;border:1px solid var(--line);border-radius:8px;
-  background:var(--card);font-size:var(--fs-md);color:var(--text-2);
+.set-inner .seg > button{display:inline-flex;align-items:center;gap:5px;justify-content:center;
+  height:28px;padding:0 12px;border:1px solid var(--line);border-radius:6px;
+  background:var(--card);font-size:var(--fs-xs);color:var(--text-2);
   transition:border-color .12s,color .12s,background .12s}
 .set-inner .seg > button:hover{border-color:var(--accent-line);color:var(--accent-ink)}
 .set-inner .seg > button.on{border-color:var(--accent-line);background:var(--accent-soft);
