@@ -1385,108 +1385,181 @@
        点圆点   → 启用这个模板（立即写进配置，不用再点保存）
        点正文   → 载入右侧编辑器，查看/修改
      这样"选择"和"查看"不混淆，也不会出现「我只想看看却提示未保存」。 */
-  var pmPresets = [];
-  var pmActive = -1;     // 当前启用的模板下标，-1 = 自定义
+  /* ================= 提示词库 =================
+     数据全在后端（runtime/data/prompts.json），前端只做展示和操作调用。
+     结构：
+       items    [{id, label, desc, text, builtin, edited}]
+       selected 当前选中的 id
+     每条有自己独立的保存值，所以"未保存"只跟当前选中那一条比，
+     不存在"看看别的模板就被判为脏"的问题。 */
+  var pmState = { items: [], selected: "" };
+  var pmDraft = "";        // 当前编辑器的内容（草稿）
 
-  async function loadPmCards() {
+  async function pmFetch(path, body) {
+    var opt = body === undefined ? { cache: "no-store" } : {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    };
+    var resp = await fetch(path, opt);
+    if (!resp.ok) {
+      var msg = "HTTP " + resp.status;
+      try { var d = await resp.json(); msg = d.detail || d.message || msg; } catch (e) {}
+      throw new Error(msg);
+    }
+    return resp.json();
+  }
+
+  function pmApply(data) {
+    if (!data || !Array.isArray(data.items)) return;
+    pmState.items = data.items;
+    pmState.selected = data.selected || "";
+    pmRenderCards();
+    // 切换后编辑器载入该提示词自己的内容
+    var cur = pmState.items.find(function (x) { return x.id === pmState.selected; });
+    pmDraft = cur ? cur.text : "";
+    var ta = $("gPrompt");
+    if (ta) ta.value = pmDraft;
+    pmSync();
+  }
+
+  function pmRenderCards() {
     var box = $("pmCards");
     if (!box) return;
-    var data = await loadPresets();
-    pmPresets = (data && data.items) || [];
-    box.innerHTML = pmPresets.length ? pmPresets.map(function (it, i) {
-      // 预览取正文第一个非空行，截 26 字
+    if (!pmState.items.length) {
+      box.innerHTML = '<div class="empty-q">加载中…</div>';
+      return;
+    }
+    box.innerHTML = pmState.items.map(function (it) {
       var first = String(it.text || "").split(/\n/).find(function (l) { return l.trim(); }) || "";
       var preview = first.trim().slice(0, 26);
-      return '<div class="pm-card" data-pi="' + i + '">' +
-        '<label class="pm-radio" title="启用这个模板">' +
-          '<input type="radio" name="pmPick" value="' + i + '"><i></i></label>' +
-        '<div class="pm-body" title="点此载入编辑器查看/修改">' +
-          '<div class="pm-card-t">' + esc(it.label) +
-            '<span class="pm-badge" hidden>使用中</span></div>' +
-          '<div class="pm-card-d">' + esc(it.desc || "") + "</div>" +
+      var tags = "";
+      if (it.builtin) tags += '<span class="pm-tag">系统</span>';
+      if (it.edited) tags += '<span class="pm-tag edited">已改</span>';
+      if (!it.builtin) tags += '<span class="pm-tag custom">自定义</span>';
+      return '<div class="pm-card" data-id="' + esc(it.id) + '">' +
+        '<label class="pm-radio" title="切换到这套提示词">' +
+          '<input type="radio" name="pmPick"><i></i></label>' +
+        '<div class="pm-body">' +
+          '<div class="pm-card-t">' + esc(it.label) + tags + "</div>" +
+          '<div class="pm-card-d">' + esc(it.desc || "（无说明）") + "</div>" +
           (preview ? '<div class="pm-card-p">' + esc(preview) + "…</div>" : "") +
-        "</div></div>";
-    }).join("") : '<div class="empty-q">模板加载失败</div>';
-    // 首次进来：按已保存的提示词推断当前启用的是哪个模板
-    pmActive = pmMatchIndex(gcfg().prompt || "");
-    syncPmState();
+        "</div>" +
+        (!it.builtin
+          ? '<button class="pm-del" data-del="' + esc(it.id) + '" title="删除">×</button>'
+          : "") +
+        "</div>";
+    }).join("");
   }
 
-  /* 找出编辑器内容对应哪个模板；都不等就是 -1（自定义） */
-  function pmMatchIndex(val) {
-    for (var i = 0; i < pmPresets.length; i++) {
-      if (pmPresets[i].text === val) return i;
-    }
-    return -1;
-  }
-
-  function syncPmState() {
+  /* 重算界面：选中态、脏标记、字数、恢复按钮 */
+  function pmSync() {
     var ta = $("gPrompt");
-    if (!ta) return;
-    var val = ta.value;
+    var val = ta ? ta.value : pmDraft;
 
     var lines = val ? val.split("\n").length : 0;
     var cnt = $("pmCount");
     if (cnt) cnt.textContent = val.length + " 字 · " + lines + " 行";
 
-    /* 圆点的选中状态跟「当前启用的模板」走，不跟编辑器内容走 ——
-       这是和上一版最大的区别：编辑器可以随便看别的模板，
-       但圆点只标真正在用的那个。 */
-    var matchIdx = pmMatchIndex(val);
-    var checkedIdx = pmActive;
+    var cur = pmState.items.find(function (x) { return x.id === pmState.selected; });
+    var dirty = !!cur && val !== cur.text;
 
-    document.querySelectorAll(".pm-card").forEach(function (c, i) {
-      var on = i === checkedIdx;
+    document.querySelectorAll(".pm-card").forEach(function (c) {
+      var on = c.dataset.id === pmState.selected;
       c.classList.toggle("on", on);
       var r = c.querySelector('input[type="radio"]');
       if (r) r.checked = on;
-      var b = c.querySelector(".pm-badge");
-      if (b) b.hidden = !on;
     });
 
-    /* 顶部状态三档：
-         已应用  编辑器内容 === 已保存的配置
-         待保存  编辑器内容改过，还没点保存
-         自定义  没有启用任何模板（圆点全空）
-       注意"待保存"是必须的：手改完还没保存时如果只显示"已应用"，
-       用户会以为改动已经生效了。 */
+    /*
+      状态只看两件事：
+        1. 当前编辑器内容有没有偏离该提示词的已存值（dirty）
+        2. 没有任何提示词时才是异常
+      不再用"编辑器内容 vs 全局唯一槽位"——那会把"看别的模板"误判为脏。
+    */
     var stEl = $("pmState");
     if (stEl) {
-      var savedVal = gcfg().prompt || "";
-      var dirty = val !== savedVal;
-      var custom = checkedIdx < 0;
-      stEl.textContent = dirty ? "待保存" : (custom ? "自定义" : "已应用");
-      stEl.classList.toggle("dirty", dirty || custom);
+      stEl.textContent = dirty ? "待保存" : "已保存";
+      stEl.classList.toggle("dirty", dirty);
     }
-    // 来源
     var src = $("pmSrc");
     if (src) {
-      var name = checkedIdx >= 0 && pmPresets[checkedIdx]
-        ? pmPresets[checkedIdx].label : "自定义";
-      src.textContent = name + (matchIdx < 0 && checkedIdx >= 0 ? "（已修改，未保存）" : "");
+      src.textContent = cur ? (cur.label + (dirty ? "（已修改）" : "")) : "—";
+    }
+    // 恢复：只有内置且被改过才可点
+    var rp = $("resetPrompt");
+    if (rp) {
+      var canRestore = !!cur && cur.builtin && cur.edited;
+      rp.disabled = !canRestore;
+      rp.title = cur && !cur.builtin ? "自定义模板没有出厂内容可恢复" : "";
     }
   }
 
-  /* 启用模板：写进配置 + 同步编辑器。这是"立即生效"的路径。 */
-  function pmEnable(i) {
-    var it = pmPresets[i];
-    if (!it) return;
-    pmActive = i;
-    $("gPrompt").value = it.text;
-    gcfg().prompt = it.text;
-    persistGcfg();
-    syncPmState();
-    toast("已启用「" + it.label + "」");
+  async function pmLoadAll() {
+    try {
+      pmApply(await pmFetch("/api/prompts"));
+    } catch (e) {
+      var box = $("pmCards");
+      if (box) box.innerHTML = '<div class="empty-q">加载失败：' + esc(e.message) + "</div>";
+    }
   }
 
-  /* 载入编辑器：只看/改，不改变启用状态 */
-  function pmLoad(i) {
-    var it = pmPresets[i];
-    if (!it) return;
+  async function pmSelect(id) {
     var ta = $("gPrompt");
-    if (ta.value === it.text) return;
-    ta.value = it.text;
-    syncPmState();
+    var cur = pmState.items.find(function (x) { return x.id === pmState.selected; });
+    // 当前这条有未保存的改动，切走前问一句
+    if (cur && ta && ta.value !== cur.text) {
+      if (!confirm("「" + cur.label + "」有未保存的修改，切换会丢掉。\n继续吗？")) return;
+    }
+    try {
+      pmApply(await pmFetch("/api/prompts/select", { id: id }));
+    } catch (e) { toast("切换失败：" + e.message); }
+  }
+
+  async function pmSave() {
+    var ta = $("gPrompt");
+    if (!ta || !pmState.selected) return;
+    try {
+      pmApply(await pmFetch("/api/prompts/save", { id: pmState.selected, text: ta.value }));
+      toast("已保存");
+    } catch (e) { toast("保存失败：" + e.message); }
+  }
+
+  async function pmRestore() {
+    var cur = pmState.items.find(function (x) { return x.id === pmState.selected; });
+    if (!cur || !cur.builtin) return;
+    if (!confirm("恢复「" + cur.label + "」的出厂内容？你改过的会丢掉。")) return;
+    try {
+      pmApply(await pmFetch("/api/prompts/restore", { id: cur.id }));
+      toast("已恢复出厂内容");
+    } catch (e) { toast("恢复失败：" + e.message); }
+  }
+
+  async function pmCreate() {
+    var label = prompt("新提示词的名字（例如：周报汇总）");
+    if (label === null) return;
+    label = label.trim();
+    if (!label) { toast("名字不能为空"); return; }
+    try {
+      /* 新建给空白内容，不要把当前模板整段复制过去 ——
+         那样新模板看起来像"另一份别人"，用户还得先删干净才敢写。 */
+      pmApply(await pmFetch("/api/prompts/create", {
+        label: label, desc: "", text: "",
+      }));
+      toast("已新建「" + label + "」，写下你的要求再点保存");
+      var t2 = $("gPrompt");
+      if (t2) t2.focus();
+    } catch (e) { toast("新建失败：" + e.message); }
+  }
+
+  async function pmDelete(id) {
+    var it = pmState.items.find(function (x) { return x.id === id; });
+    if (!it || it.builtin) return;
+    if (!confirm("删除「" + it.label + "」？删了就找不回来了。")) return;
+    try {
+      pmApply(await pmFetch("/api/prompts/delete", { id: id }));
+      toast("已删除");
+    } catch (e) { toast("删除失败：" + e.message); }
   }
 
   function fillGlobalCfg() {
@@ -1500,7 +1573,7 @@
     $("gSchedTime").value = g.schedTime;
     $("gSchedRange").value = g.schedRange;
     syncWordsBox();
-    loadPmCards();          // 提示词页：模板卡片 + 字数统计
+    pmLoadAll();            // 提示词页：从后端拉列表
     loadWechatInfo();
   }
 
@@ -2395,7 +2468,7 @@
         var body = $("setBody");
         if (body) body.scrollTop = 0;
         // 提示词页：切过来时刷新卡片与状态（模板可能还没加载完）
-        if (b.dataset.pane === "pane-prompt") syncPmState();
+        if (b.dataset.pane === "pane-prompt") pmSync();
       });
     });
     markThemePick();
@@ -2411,45 +2484,28 @@
     (function bindPromptPage() {
       var box = $("pmCards");
       if (box) {
-        /* 事件委托分两种：
-             点在圆点/单选控件上 → 启用模板（立即生效）
-             点在卡片其它位置   → 载入编辑器（只看/改）
-           用 closest('.pm-radio') 区分，不要用 click 目标类型猜。 */
         box.addEventListener("click", function (e) {
-          var card = e.target.closest("[data-pi]");
+          // 删除按钮优先，别被卡片点击吃掉
+          var del = e.target.closest("[data-del]");
+          if (del) { e.stopPropagation(); pmDelete(del.dataset.del); return; }
+          var card = e.target.closest("[data-id]");
           if (!card) return;
-          var i = Number(card.dataset.pi);
-          if (e.target.closest(".pm-radio")) { pmEnable(i); return; }
-          // 载入前若有未保存改动，问一句
-          var ta = $("gPrompt");
-          var cur = ta.value;
-          if (cur.trim() && cur !== (gcfg().prompt || "")) {
-            if (!confirm("编辑器里还有未保存的修改，载入「" +
-                (pmPresets[i] && pmPresets[i].label) + "」会覆盖。\n继续吗？")) return;
-          }
-          pmLoad(i);
+          // 点卡片任意位置（含圆点）都是切换 —— 切换是唯一的"选中"动作，
+          // 不再区分"点圆点启用"和"点正文查看"（那套会让人误以为看了就是改了）
+          pmSelect(card.dataset.id);
         });
       }
       var ta = $("gPrompt");
-      if (ta) ta.addEventListener("input", syncPmState);
+      if (ta) ta.addEventListener("input", pmSync);
 
       var sp = $("savePrompt");
-      if (sp) sp.addEventListener("click", function () {
-        var val = $("gPrompt").value;
-        gcfg().prompt = val;
-        persistGcfg();
-        // 保存后：内容和某个模板一致 → 该模板变成"使用的"；否则自定义
-        pmActive = pmMatchIndex(val);
-        syncPmState();
-        toast("提示词已保存");
-      });
+      if (sp) sp.addEventListener("click", pmSave);
       var rp = $("resetPrompt");
-      if (rp) rp.addEventListener("click", function () {
-        $("gPrompt").value = st.uiPrompt || "";
-        syncPmState();
-        toast("已恢复默认内容，点保存后生效");
-      });
+      if (rp) rp.addEventListener("click", pmRestore);
+      var np = $("pmNew");
+      if (np) np.addEventListener("click", pmCreate);
     })();
+
 
     $("jumpBtn").addEventListener("click", function () { $("chatBody").scrollTop = $("chatBody").scrollHeight; });
 

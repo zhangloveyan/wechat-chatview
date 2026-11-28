@@ -37,6 +37,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import ai
+import prompts as prompts_store
 import store
 from logging_setup import Logger, RequestLogger
 from sync import MCP, Syncer, default_source
@@ -1723,6 +1724,69 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         # 只回 hasKey，绝不回明文密钥
         return JSONResponse(ai.public_config(), headers=PRIVATE_HEADERS)
 
+    # ---------- 提示词库 ----------
+    @app.get("/api/prompts")
+    def prompts_list():
+        """当前完整的提示词列表（内置合过 override + 自定义）。"""
+        return JSONResponse(prompts_store.list_all(ai.BUILTIN_PROMPTS),
+                            headers=PRIVATE_HEADERS)
+
+    @app.post("/api/prompts/select")
+    def prompts_select(payload: dict):
+        pid = (payload or {}).get("id")
+        if not isinstance(pid, str) or not pid:
+            raise HTTPException(400, "缺少 id")
+        try:
+            return JSONResponse(prompts_store.select(pid, ai.BUILTIN_PROMPTS),
+                                headers=PRIVATE_HEADERS)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from None
+
+    @app.post("/api/prompts/save")
+    def prompts_save(payload: dict):
+        pid = (payload or {}).get("id")
+        text = (payload or {}).get("text")
+        if not isinstance(pid, str) or not pid:
+            raise HTTPException(400, "缺少 id")
+        try:
+            return JSONResponse(prompts_store.save_text(pid, text, ai.BUILTIN_PROMPTS),
+                                headers=PRIVATE_HEADERS)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.post("/api/prompts/restore")
+    def prompts_restore(payload: dict):
+        pid = (payload or {}).get("id")
+        if not isinstance(pid, str) or not pid:
+            raise HTTPException(400, "缺少 id")
+        try:
+            return JSONResponse(prompts_store.restore(pid, ai.BUILTIN_PROMPTS),
+                                headers=PRIVATE_HEADERS)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.post("/api/prompts/create")
+    def prompts_create(payload: dict):
+        payload = payload or {}
+        try:
+            return JSONResponse(prompts_store.create(
+                payload.get("label", ""), payload.get("desc", ""),
+                payload.get("text", ""), ai.BUILTIN_PROMPTS),
+                headers=PRIVATE_HEADERS)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.post("/api/prompts/delete")
+    def prompts_delete(payload: dict):
+        pid = (payload or {}).get("id")
+        if not isinstance(pid, str) or not pid:
+            raise HTTPException(400, "缺少 id")
+        try:
+            return JSONResponse(prompts_store.delete(pid, ai.BUILTIN_PROMPTS),
+                                headers=PRIVATE_HEADERS)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
     @app.get("/api/ai/prompt-presets")
     def prompt_presets():
         """预制提示词模板，给前端「示例」浮层用。
@@ -1730,7 +1794,9 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         模板放后端而不是前端硬编码：以后调措辞只改 ai.py 一处，
         前后端不会各存一份导致不一致。
         """
-        return JSONResponse({"items": ai.PROMPT_PRESETS,
+        merged = prompts_store.list_all(ai.BUILTIN_PROMPTS)
+        return JSONResponse({"items": merged["items"],
+                             "selected": merged["selected"],
                              "default": ai.PROMPT_FILTER,
                              # 前端所有默认配置一起下发，前端不再自己存一份
                              "defaults": ai.UI_DEFAULTS},

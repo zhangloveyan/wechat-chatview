@@ -174,12 +174,18 @@ PROMPT_CLIENT = (
     "【绝对不要】不要编造人名、数字、日期；不要把无人署名的消息安到某人头上。"
 )
 
-# 浮层里给用户选的预制模板。key 存库，label 显示，desc 是副标题。
+# 内置提示词模板（只读，随代码更新）。
+# 用户的修改存在 runtime/data/prompts.json 的 overrides 里，按 key 覆盖，
+# 这样升级换了措辞，用户也能拿到新版；用户改过的内容也不会被冲掉。
+# 具体合并逻辑见 backend/prompts.py。
 PROMPT_PRESETS = [
     {"key": "filter",  "label": "信息过滤（推荐）", "desc": "从几百条里挑出必须知道的和要你做的", "text": PROMPT_FILTER},
     {"key": "minutes", "label": "会议纪要",         "desc": "偏重结论、决策、分工和时间节点",     "text": PROMPT_MINUTES},
     {"key": "client",  "label": "客户对接",         "desc": "偏重需求、报价、承诺和待回复事项",   "text": PROMPT_CLIENT},
 ]
+
+# 语义别名：prompts.py 里用这个名字，读代码时更清楚
+BUILTIN_PROMPTS = PROMPT_PRESETS
 
 # 前端的默认配置也从这里下发，不再在前端写死一份。
 # 单一数据源的好处：改默认值只动这一处，前后端不会打架。

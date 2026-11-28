@@ -949,3 +949,23 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .wr-box .ta-hint{margin-top:7px}
 /* 开关关掉时词库置灰：明确告诉用户"这个词库现在不起作用" */
 .srow.wr.off .wr-box{opacity:.45;pointer-events:none}
+
+/* 提示词卡片右上角的删除按钮 + 类型标签 + 新建按钮 */
+.pm-side-h{display:flex;align-items:center;justify-content:space-between}
+.pm-new{font-size:var(--fs-2xs);color:var(--accent-ink);padding:2px 8px;
+  border:1px solid var(--accent-line);border-radius:5px;background:var(--accent-soft)}
+.pm-new:hover{background:var(--accent);color:#fff;border-color:var(--accent)}
+
+.pm-tag{font-size:var(--fs-2xs);font-weight:400;color:var(--text-3);
+  border:1px solid var(--line-strong);border-radius:3px;padding:0 4px;line-height:14px}
+.pm-tag.edited{color:#854f0b;border-color:rgba(186,117,23,.4);background:rgba(186,117,23,.08)}
+.pm-tag.custom{color:#185fa5;border-color:rgba(24,95,165,.35);background:rgba(24,95,165,.07)}
+[data-theme="dark"] .pm-tag.edited{color:#ef9f27;border-color:rgba(239,159,39,.4)}
+[data-theme="dark"] .pm-tag.custom{color:#7ab4e8;border-color:rgba(122,180,232,.35)}
+
+.pm-del{position:absolute;right:6px;top:6px;width:18px;height:18px;line-height:16px;
+  text-align:center;border-radius:4px;color:var(--text-3);font-size:14px;opacity:0;
+  transition:opacity .12s,background .12s}
+.pm-card:hover .pm-del{opacity:1}
+.pm-del:hover{background:var(--unread);color:#fff}
+.pm-card{position:relative}
