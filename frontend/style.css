@@ -462,25 +462,23 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
    配色：导航用比内容区深一档的底（--chat 而非 --sidebar），
    否则两者几乎同色，看着像一整块、分不清边界。 */
 .set-wrap{display:flex;height:100%;min-height:0}
-/* 导航列：白底、无项间分割线。
-   分割线试过，和背景色太接近、看着像脏边，去掉更干净。
-   宽度从 152 加到 200 —— 152 时"定时默认值"几乎贴边，很局促。 */
 /* 导航列。
-   宽度 138px：最长项「定时默认值」内容宽 116px，留 22px 余量。
-   高亮块改成贴合内容（inline-flex），所以「外观」的绿块只有 74px 宽，
-   不再是铺满整行的长条。
-   左对齐 + 左侧 12px 内距：所有项的图标起点一致。 */
-.set-nav{flex:0 0 138px;padding:12px 6px;
-  display:flex;flex-direction:column;gap:1px;overflow-y:auto;
+   宽度 180px：上一版 138 太窄，「定时默认值」贴着边。
+   padding 左右都是 10px，item 用 width:100% 撑满内容区 ——
+   绿块左右间隙因此都等于 10px，不再出现"左 6 右 16"的不对称。 */
+/* 右边 padding 比左边少 1px，抵掉 border-right 占的 1px。
+   182 - 左10 - 右9 - 边框1 = 162 内容宽，左右视觉间隙就都是 10px。
+   之前 10 vs 11 的不对称就是这 1px 边框造成的。 */
+.set-nav{flex:0 0 182px;padding:12px 9px 12px 10px;
+  display:flex;flex-direction:column;gap:1px;overflow:visible;
   background:var(--card);border-right:1px solid var(--line)}
-/* 导航项定宽。上一版用了 inline-flex（width:auto），导致每项宽窄不一：
-   外观 74、过滤规则 102、定时默认值 116 —— 点起来手感不一致，
-   选中块切换时宽度会跳。
-   现在统一固定 116px（最长项内容宽），文字仍左对齐，图标起点一致。 */
-.set-nav-item{display:flex;flex:0 0 auto;align-items:center;justify-content:flex-start;
-  gap:8px;width:116px;padding:7px 12px;border-radius:6px;font-size:var(--fs-md);
-  color:var(--text-2);text-align:left;transition:background .12s,color .12s}
-.set-nav-item:hover{background:var(--chip);color:var(--text)}
+/* 导航项撑满内容区：绿块宽 = 栏宽 - 2×10px，五项宽度一致。
+   文字色用 --text（#17181a）而不是 --text-2（#656a72）——
+   后者是次要信息的灰，用作主导航会显得像"禁用"。 */
+.set-nav-item{display:flex;align-items:center;justify-content:flex-start;
+  gap:9px;width:100%;padding:8px 10px;border-radius:6px;font-size:var(--fs-md);
+  color:var(--text);text-align:left;transition:background .12s,color .12s}
+.set-nav-item:hover{background:var(--chip)}
 .set-nav-item.on{background:var(--accent);color:#fff;font-weight:500}
 .set-nav-item svg{flex:0 0 auto;opacity:.85}
 .set-nav-item.on svg{opacity:1}
