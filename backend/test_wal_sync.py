@@ -16,8 +16,8 @@ from Crypto.Cipher import AES
 import sync
 from sync import PAGE, RESERVE, IV_LEN, Syncer
 
-MCP = sync.MCP                       # 数据目录：由 CHATVIEW_DATA 或仓库位置推导，不写死
-KEYS_PATH = MCP / "keys.json"
+DATA_DIR = sync.DATA_DIR                  # 数据目录：由 CHATVIEW_DATA 或仓库位置推导，不写死
+KEYS_PATH = DATA_DIR / "keys.json"
 REL = r"message\message_2.db"
 
 if not KEYS_PATH.exists():
@@ -35,7 +35,7 @@ SRC = Path(KEYS["_db_dir"]) / REL
 if not SRC.exists():
     raise SystemExit(f"[skip] 源库不存在：{SRC}")
 
-TMP = MCP / "_synctest"
+TMP = DATA_DIR / "_synctest"
 KEY = bytes.fromhex(KEYS[REL]["enc_key"])
 
 

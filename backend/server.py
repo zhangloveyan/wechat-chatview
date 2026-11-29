@@ -43,10 +43,10 @@ import models
 import prompts as prompts_store
 import store
 from logging_setup import Logger, RequestLogger
-from sync import MCP, Syncer, default_source
+from sync import DATA_DIR, Syncer, default_source
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "frontend"
-CACHE = MCP / "cache"
+CACHE = DATA_DIR / "cache"
 RUNTIME = ROOT / "runtime"
 log = Logger(RUNTIME / "logs" / "server.log")
 SHARD_NAME = re.compile(r"(?:biz_)?message_(?:0|[1-9][0-9]*)\.db")
@@ -1549,7 +1549,7 @@ def build_prompt(session_name: str, items: list[dict], template: str) -> str:
 
 # ---------------------------------------------------------------- 应用
 def create_app(cache: Path = CACHE, source: Path | None = None,
-               keys_path: Path = MCP / "keys.json", background: bool = True,
+               keys_path: Path = DATA_DIR / "keys.json", background: bool = True,
                port: int = 8899, metrics: bool = True):
     keys = json.loads(Path(keys_path).read_text(encoding="utf-8"))
     source = Path(source) if source else default_source(keys_path)
@@ -1741,7 +1741,7 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         d = _wechat_install_dir()
         data_dir = ""
         try:
-            raw = json.loads((MCP / "keys.json").read_text(encoding="utf-8"))
+            raw = json.loads((DATA_DIR / "keys.json").read_text(encoding="utf-8"))
             data_dir = raw.get("_db_dir") or ""
         except (OSError, ValueError):
             pass
@@ -2178,7 +2178,7 @@ def main():
     parser.add_argument("--port", type=int, default=8899)
     parser.add_argument("--cache", type=Path, default=CACHE)
     parser.add_argument("--source", type=Path)
-    parser.add_argument("--keys", type=Path, default=MCP / "keys.json")
+    parser.add_argument("--keys", type=Path, default=DATA_DIR / "keys.json")
     parser.add_argument("--no-sync", action="store_true", help="不启动后台同步线程")
     parser.add_argument("--no-metrics", action="store_true", help="不写 metrics.csv 自监控")
     args = parser.parse_args()

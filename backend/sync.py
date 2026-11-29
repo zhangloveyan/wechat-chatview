@@ -47,7 +47,7 @@ def _data_dir() -> Path:
     return ROOT if (ROOT / "keys.json").exists() else ROOT.parent
 
 
-MCP = _data_dir()
+DATA_DIR = _data_dir()
 EVENTS = ROOT / "runtime" / "logs" / "events.jsonl"    # 同步决策流水，一行一条
 _EVENTS_MAX = 10 * 1024 * 1024      # 单文件上限 10MB
 _EVENTS_KEEP = 3                    # 保留 3 份
@@ -720,7 +720,7 @@ def watch(syncer: Syncer, interval: float, stop: threading.Event | None = None) 
         stop.wait(interval)
 
 
-def default_source(keys_path: Path = MCP / "keys.json") -> Path:
+def default_source(keys_path: Path = DATA_DIR / "keys.json") -> Path:
     """keys.json 里记录了当初抓密钥时的 db_storage 路径。"""
     try:
         raw = json.loads(Path(keys_path).read_text(encoding="utf-8")).get("_db_dir")
@@ -734,8 +734,8 @@ def default_source(keys_path: Path = MCP / "keys.json") -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(description="微信源库 → 明文缓存增量同步")
     parser.add_argument("--source", type=Path, default=None)
-    parser.add_argument("--cache", type=Path, default=MCP / "cache")
-    parser.add_argument("--keys", type=Path, default=MCP / "keys.json")
+    parser.add_argument("--cache", type=Path, default=DATA_DIR / "cache")
+    parser.add_argument("--keys", type=Path, default=DATA_DIR / "keys.json")
     parser.add_argument("--once", action="store_true", help="只同步一次就退出")
     parser.add_argument("--interval", type=float, default=2.0)
     args = parser.parse_args()
