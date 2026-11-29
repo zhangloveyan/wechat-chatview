@@ -3,6 +3,12 @@ config/ai_config.json
 keys.json
 *.key
 
+# 用户运行时配置：含真实群 ID、定时任务、自定义提示词，随使用不断增长。
+# 代码对缺失是容错的（读取失败退回空结构），所以不必入库。
+config/group_config.json
+config/tasks.json
+config/prompts.json
+
 # ---------------- 运行时产物（日志/指标/结果/转码缓存）----------------
 runtime/
 cache/
