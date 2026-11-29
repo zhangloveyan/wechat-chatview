@@ -16,10 +16,25 @@ from Crypto.Cipher import AES
 import sync
 from sync import PAGE, RESERVE, IV_LEN, Syncer
 
-MCP = Path(r"C:\Users\Administrator\.wechat_mcp")
-KEYS = json.loads((MCP / "keys.json").read_text(encoding="utf-8"))
+MCP = sync.MCP                       # 数据目录：由 CHATVIEW_DATA 或仓库位置推导，不写死
+KEYS_PATH = MCP / "keys.json"
 REL = r"message\message_2.db"
+
+if not KEYS_PATH.exists():
+    raise SystemExit(
+        f"[skip] 找不到 {KEYS_PATH}\n"
+        f"       本测试需要真实密钥与源库。请准备 keys.json，"
+        f"或用环境变量 CHATVIEW_DATA 指向所在目录。"
+    )
+
+KEYS = json.loads(KEYS_PATH.read_text(encoding="utf-8"))
+if not KEYS.get(REL, {}).get("enc_key") or not KEYS.get("_db_dir"):
+    raise SystemExit(f"[skip] keys.json 缺少 {REL} 的 enc_key 或 _db_dir 条目")
+
 SRC = Path(KEYS["_db_dir"]) / REL
+if not SRC.exists():
+    raise SystemExit(f"[skip] 源库不存在：{SRC}")
+
 TMP = MCP / "_synctest"
 KEY = bytes.fromhex(KEYS[REL]["enc_key"])
 
@@ -69,7 +84,7 @@ def main() -> None:
     print(f"造好 WAL：{len(wal)} 字节，1 帧（页 5，db_size={total}）")
 
     sync.EVENTS = TMP / "events.jsonl"      # 别把测试事件写进真实的事件流水
-    syncer = Syncer(TMP, TMP / "_cache", MCP / "keys.json", logger=lambda m: None)
+    syncer = Syncer(TMP, TMP / "_cache", KEYS_PATH, logger=lambda m: None)
     syncer.ensure()
     st = syncer.state[REL]
     print("首次解密后 applied =", st.applied, " notes =", st.note)
@@ -166,7 +181,7 @@ def main() -> None:
     with open(TMP / "_cache" / REL, "r+b") as f:
         f.seek(4 * PAGE)
         f.write(b"\x00" * PAGE)
-    s2 = Syncer(TMP, TMP / "_cache", MCP / "keys.json", logger=lambda m: None)
+    s2 = Syncer(TMP, TMP / "_cache", KEYS_PATH, logger=lambda m: None)
     s2.ensure()
     s2.tick()
     with open(TMP / "_cache" / REL, "rb") as f:

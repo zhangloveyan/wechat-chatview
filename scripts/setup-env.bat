@@ -21,9 +21,9 @@ echo.
 
 rem ---- find a python interpreter to create the venv ----
 set "BASEPY="
-if exist "%ROOT%\..\studio\.venv\Scripts\python.exe" set "BASEPY=%ROOT%\..\studio\.venv\Scripts\python.exe"
+where python >nul 2>&1 && set "BASEPY=python"
 if not defined BASEPY (
-    where python >nul 2>&1 && set "BASEPY=python"
+    where py >nul 2>&1 && set "BASEPY=py"
 )
 if not defined BASEPY (
     echo [ERROR] No Python found on this system. Install Python 3.10+ first.

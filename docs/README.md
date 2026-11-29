@@ -21,7 +21,7 @@
 ## 打开
 
 ~~~powershell
-cd $env:USERPROFILE\.wechat_mcp\chatview
+cd <chatview 仓库目录>
 .\scripts\setup-env.bat     # 一次性：建 .venv、装依赖
 .\scripts\start.bat         # 启动；已在运行会提示而不重复起
 ~~~
@@ -190,7 +190,7 @@ Remove-ItemProperty -Path 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Run' 
 想看它跑起来，在普通终端执行：
 
 ```powershell
-cd $env:USERPROFILE\.wechat_mcp\chatview
+cd <chatview 仓库目录>
 .\scripts\start-bg.bat
 ```
 

@@ -31,7 +31,23 @@ IV_LEN = 16
 HDR = b"SQLite format 3\x00"
 WAL_MAGICS = (0x377F0682, 0x377F0683)
 ROOT = Path(__file__).resolve().parent.parent          # chatview/
-MCP = ROOT.parent                                      # .wechat_mcp/（微信数据目录的上级）
+
+
+def _data_dir() -> Path:
+    """数据目录：存放 keys.json 与 cache/。
+
+    解析顺序（都不写死绝对路径）：
+      1. 环境变量 CHATVIEW_DATA；
+      2. 仓库根目录内已有 keys.json → 用仓库根；
+      3. 否则用仓库的上级目录（把仓库放在微信数据目录旁边的部署方式）。
+    """
+    env = os.environ.get("CHATVIEW_DATA")
+    if env:
+        return Path(env).expanduser().resolve()
+    return ROOT if (ROOT / "keys.json").exists() else ROOT.parent
+
+
+MCP = _data_dir()
 EVENTS = ROOT / "runtime" / "logs" / "events.jsonl"    # 同步决策流水，一行一条
 _EVENTS_MAX = 10 * 1024 * 1024      # 单文件上限 10MB
 _EVENTS_KEEP = 3                    # 保留 3 份

@@ -11,7 +11,7 @@
 Windows 机器上，从微信 PC 客户端自己的本地数据库增量同步一份副本，再起一个只读 HTTP 服务给自研的聊天查看器用。
 
 源目录（**只读，绝对不允许写**）：
-`C:\Users\Administrator\Documents\WeChat Files\...\Msg\` 下的 11 个库：
+`<微信数据目录>\Msg\` 下的 11 个库：
 session.db / contact.db / message_0..2.db / biz_message_0..1.db / media_0..1.db / hardlink.db / head_image.db
 
 关键事实：
@@ -27,7 +27,7 @@ session.db / contact.db / message_0..2.db / biz_message_0..1.db / media_0..1.db 
 
 ## 二、被审文件（请逐个读完再下结论）
 
-目录 `C:\Users\Administrator\.wechat_mcp\chatview\`
+目录 `<chatview 仓库根目录>\`
 
 | 文件 | 行数 | 职责 |
 |---|---|---|

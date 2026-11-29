@@ -1,16 +1,21 @@
 # -*- coding: utf-8 -*-
 """检查真实数据页面的 DOM：图片是否真的加载、卡片是否成型、控制台有无报错。"""
 import json
+import os
 import sys
 
 from playwright.sync_api import sync_playwright
 
 URL = sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8899/"
 OUT = sys.argv[2] if len(sys.argv) > 2 else "shot-check.png"
-CHROME = r"C:\Users\Administrator\AppData\Local\ms-playwright\chromium-1234\chrome-win64\chrome.exe"
+# 优先用环境变量指定的浏览器；否则用 playwright 自带的 chromium（本机装了才走固定路径）
+CHROME = os.environ.get("CHATVIEW_CHROME") or os.path.expandvars(
+    r"%LOCALAPPDATA%\ms-playwright\chromium-1234\chrome-win64\chrome.exe"
+)
+LAUNCH = {"executable_path": CHROME} if CHROME and os.path.exists(CHROME) else {}
 
 with sync_playwright() as p:
-    b = p.chromium.launch(executable_path=CHROME)
+    b = p.chromium.launch(**LAUNCH)
     pg = b.new_page(viewport={"width": 1400, "height": 900}, device_scale_factor=1.5)
     logs = []
     pg.on("console", lambda m: logs.append(f"{m.type}: {m.text}"))

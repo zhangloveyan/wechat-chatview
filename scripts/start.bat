@@ -32,7 +32,6 @@ if "%PORT%"=="" (
 )
 
 set "PY=%ROOT%\.venv\Scripts\python.exe"
-if not exist "%PY%" set "PY=%ROOT%\..\studio\.venv\Scripts\python.exe"
 if not exist "%PY%" (
     where python >nul 2>&1
     if errorlevel 1 (
