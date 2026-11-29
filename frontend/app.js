@@ -1535,20 +1535,48 @@
     } catch (e) { toast("恢复失败：" + e.message); }
   }
 
+  /* 新建模板的骨架。
+     【关注重点】留给用户改，其余是输出格式，不用动。
+     字段与后端 renderJsonSummary 支持的字段对齐 —— 不要在这里发明新字段，
+     否则渲染层还要跟着改。 */
+  var PM_NEW_SKELETON = [
+    "你在帮一个没时间爬楼的人读群消息。以下是「{name}」在 {date} 前后的 {count} 条消息，每条都带日期和发言人。",
+    "",
+    "【关注重点】",
+    '（改这里：只写你真正关心的东西。比如「只看报价和交付时间，闲聊一律跳过」）',
+    "",
+    "【输出格式】",
+    "只输出一个 JSON 对象，不要任何解释文字，不要 markdown 代码块。",
+    "可选字段，没有内容的就留空数组或省略：",
+    "  conclusion  字符串数组，最需要知道的 2~4 件事，每件一句话",
+    "  groups      数组，按事件分组：[{title, summary, items:[{who, date, quote, why}]}]",
+    "  facts       字符串数组，纯数据（价格、日期、名额、版本号）",
+    "  actions     字符串数组，可以去做的事",
+    "  tips        字符串数组，能直接照做的方法",
+    "  risks       字符串数组，别人踩过的坑",
+    "  doubts      字符串数组，没确认的说法",
+    "  links       数组：[{url, what}]",
+    "",
+    "【绝对不要】",
+    "编造记录里没出现的人名、数字、日期。",
+  ].join("\n");
+
   async function pmCreate() {
     var label = prompt("新提示词的名字（例如：周报汇总）");
     if (label === null) return;
     label = label.trim();
     if (!label) { toast("名字不能为空"); return; }
     try {
-      /* 新建给空白内容，不要把当前模板整段复制过去 ——
-         那样新模板看起来像"另一份别人"，用户还得先删干净才敢写。 */
+      /* 预填骨架而不是空白。原因：输出必须是 JSON 才能走结构化渲染，
+         但普通用户不知道要写"只输出 JSON 对象"这类约束，
+         给个空白框大概率写出 Markdown，渲染出来就是旧样式。
+         骨架里把格式部分写好，用户只改「关注重点」那几行即可。 */
       pmApply(await pmFetch("/api/prompts/create", {
-        label: label, desc: "", text: "",
+        label: label, desc: "", text: PM_NEW_SKELETON,
       }));
-      toast("已新建「" + label + "」，写下你的要求再点保存");
+      toast("已新建「" + label + "」，改「关注重点」后点保存");
       var t2 = $("gPrompt");
-      if (t2) t2.focus();
+      if (t2) { t2.focus(); t2.setSelectionRange(0, 0); }
     } catch (e) { toast("新建失败：" + e.message); }
   }
 
