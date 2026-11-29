@@ -3293,11 +3293,17 @@
       '<meta name="viewport" content="width=device-width,initial-scale=1">\n' +
       "<title>" + escHtml(name) + " · " + escHtml(rec.date || "") + "</title>\n" +
       "<style>\n" + css + "\n" +
-      // 导出页自己的容器样式：界面里 res-body 有别的父级约束，这里补齐
-      "body{margin:0;padding:28px 20px 56px;background:#fff;" +
+      /* 导出页自己的容器样式。
+         body 用浅灰 #f2f3f5 而不是纯白 —— 卡片的边框是 rgba(0,0,0,.07)，
+         在白底上几乎看不见，卡片就"消失"了。原界面就是灰底白卡片。 */
+      "body{margin:0;padding:28px 20px 56px;background:#f2f3f5;" +
       "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC'," +
       "'Microsoft YaHei',sans-serif;color:#17181a;line-height:1.6}\n" +
-      ".wrap{max-width:760px;margin:0 auto}\n" +
+      /* 正文放在白纸上，卡片再靠边框和 Paper 区分 */
+      ".wrap{max-width:760px;margin:0 auto;background:#fff;border-radius:12px;" +
+      "padding:28px 32px 40px;border:1px solid rgba(0,0,0,.06)}\n" +
+      /* 白纸上的卡片需要更实的边框，否则还是看不清 */
+      ".grp{border-color:rgba(0,0,0,.13)!important;background:#fbfcfc!important}\n" +
       ".exp-head{border-bottom:1px solid #e6e8ea;padding-bottom:14px;margin-bottom:20px}\n" +
       ".exp-name{font-size:20px;font-weight:600;margin-bottom:6px}\n" +
       ".exp-meta{font-size:12px;color:#8a8f97}\n" +
