@@ -3303,7 +3303,14 @@
       ".wrap{max-width:760px;margin:0 auto;background:#fff;border-radius:12px;" +
       "padding:28px 32px 40px;border:1px solid rgba(0,0,0,.06)}\n" +
       /* 白纸上的卡片需要更实的边框，否则还是看不清 */
-      ".grp{border-color:rgba(0,0,0,.13)!important;background:#fbfcfc!important}\n" +
+      ".grp{border-color:rgba(0,0,0,.13);background:#fbfcfc}\n" +
+      /* 基础重置必须带上。原界面的 style.css 开头有 button{border:0}，
+         导出时只抽了总结相关的类规则，漏掉了这条 ——
+         于是 <button class="grp-head"> 留着浏览器默认的
+         2px outset 黑边，卡片标题下面就多出一条又黑又粗的线。 */
+      "button{font-family:inherit;border:0;background:none;cursor:pointer;" +
+      "color:inherit;padding:0;text-align:left}\n" +
+      "button *{pointer-events:none}\n" +
       ".exp-head{border-bottom:1px solid #e6e8ea;padding-bottom:14px;margin-bottom:20px}\n" +
       ".exp-name{font-size:20px;font-weight:600;margin-bottom:6px}\n" +
       ".exp-meta{font-size:12px;color:#8a8f97}\n" +
