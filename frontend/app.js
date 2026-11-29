@@ -1164,6 +1164,8 @@
     gcfg: function () { return gcfg(); },
     uiDefaults: function () { return st.uiDefaults; },
     dlgConfirm: function (o) { return dlgConfirm(o); },
+    buildSummaryHtml: function (r) { return buildSummaryHtml(r); },
+    exportSummary: function () { return exportSummary(); },
     dlgPrompt: function (o) { return dlgPrompt(o); },
   };
 
@@ -2843,14 +2845,7 @@
     $("resTog").addEventListener("click", function () { setCollapsed(!st.collapsed); });
     $("genBtn").addEventListener("click", doGenerate);
 
-    $("copyBtn").addEventListener("click", function () {
-      // 复制「最近一次结果」：走和另两处同一个函数，保证复制的都是纯文本
-      var rec = currentResult();
-      if (rec) { copyResult(rec.id); return; }
-      var txt = $("resBody").innerText;
-      if (navigator.clipboard) navigator.clipboard.writeText(txt).then(function () { toast("已复制"); }, function () { toast("复制失败"); });
-      else toast("复制失败");
-    });
+    $("exportResBtn").addEventListener("click", exportSummary);
     $("delResBtn").addEventListener("click", function () {
       var rec = currentResult();
       if (!rec) { toast("没有可删除的结果"); return; }
@@ -3212,6 +3207,141 @@
     L.push("");
     L.push("*由 chatview 导出，只读，未向微信发送任何数据。*");
     return L.join("\n");
+  }
+
+  /* ================= 导出总结为 HTML =================
+     目标：双击打开就能看，样式和界面一致，不依赖外部文件。
+
+     样式不手写第二份 —— 从已加载的样式表里挑出命中总结类的规则，
+     连 CSS 变量一起内嵌。这样改了 style.css，导出文件自动跟着变。
+
+     为什么不用 getComputedStyle 逐元素内联：那样每个元素都带一长串
+     style，文件能涨到几百 KB，而且没法维护。 */
+
+  // 总结区用到的类（见 renderJsonSummary / normBody 输出的结构）
+  var SUM_CLASSES = [
+    "sec", "sec-h", "concl", "concl-row", "concl-n", "concl-t",
+    "grp", "grp-head", "grp-tog", "grp-title", "grp-sum", "grp-body",
+    "grp-txt", "qlist", "qi", "qi-meta", "qi-who", "qi-date",
+    "qi-quote", "qi-why", "facts", "dtag", "doubt-only",
+    "actions", "tips", "risks", "plain", "empty"
+  ];
+
+  /* 从 document.styleSheets 里筛出相关的 CSS 规则。
+     同源样式表可以读 cssRules；跨域的读不到，跳过即可（本项目的都在本地）。 */
+  function collectSummaryCss() {
+    var out = [];
+    var varLines = [];   // CSS 变量单独收集，否则颜色全是 var(--xxx) 解析不出来
+
+    function walk(rules) {
+      for (var i = 0; i < rules.length; i++) {
+        var r = rules[i];
+        // @media / @supports 里嵌套的规则要递归进去
+        if (r.cssRules && r.type !== 1) {
+          var inner = [];
+          for (var j = 0; j < r.cssRules.length; j++) inner.push(r.cssRules[j].cssText);
+          var keep = inner.some(function (t) {
+            return SUM_CLASSES.some(function (c) { return t.indexOf("." + c) >= 0; });
+          });
+          if (keep) out.push(r.cssText);
+          continue;
+        }
+        var sel = r.selectorText || "";
+        // :root 里的变量全收（导出文件要靠它们上色）
+        if (/^:root\b/.test(sel) || /\[data-theme/.test(sel)) {
+          varLines.push(r.cssText);
+          continue;
+        }
+        var hit = SUM_CLASSES.some(function (c) {
+          return new RegExp("\\." + c + "(?![\\w-])").test(sel);
+        });
+        if (hit) out.push(r.cssText);
+      }
+    }
+
+    for (var i = 0; i < document.styleSheets.length; i++) {
+      try {
+        var sheet = document.styleSheets[i];
+        if (sheet.cssRules) walk(sheet.cssRules);
+      } catch (e) { /* 跨域样式表跳过 */ }
+    }
+    return varLines.join("\n") + "\n" + out.join("\n");
+  }
+
+  /* 把折叠的卡片全部展开：导出的文件是静态的，内容应该都看得见 */
+  function expandAllGroups(html) {
+    var box = document.createElement("div");
+    box.innerHTML = html;
+    box.querySelectorAll(".grp").forEach(function (g) {
+      g.classList.remove("collapsed");
+      var body = g.querySelector(".grp-body");
+      if (body) body.hidden = false;
+      var tog = g.querySelector(".grp-tog");
+      if (tog) tog.style.display = "none";   // 静态文件不需要折叠按钮
+    });
+    return box.innerHTML;
+  }
+
+  function buildSummaryHtml(rec) {
+    var name = rec.name || "聊天总结";
+    var meta = [rec.date, rec.hm, (rec.count || 0) + " 条", rec.model]
+      .filter(Boolean).join(" · ");
+    var css = collectSummaryCss();
+    var body = expandAllGroups(rec.body || "");
+    return '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n' +
+      '<meta charset="utf-8">\n' +
+      '<meta name="viewport" content="width=device-width,initial-scale=1">\n' +
+      "<title>" + escHtml(name) + " · " + escHtml(rec.date || "") + "</title>\n" +
+      "<style>\n" + css + "\n" +
+      // 导出页自己的容器样式：界面里 res-body 有别的父级约束，这里补齐
+      "body{margin:0;padding:28px 20px 56px;background:#fff;" +
+      "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC'," +
+      "'Microsoft YaHei',sans-serif;color:#17181a;line-height:1.6}\n" +
+      ".wrap{max-width:760px;margin:0 auto}\n" +
+      ".exp-head{border-bottom:1px solid #e6e8ea;padding-bottom:14px;margin-bottom:20px}\n" +
+      ".exp-name{font-size:20px;font-weight:600;margin-bottom:6px}\n" +
+      ".exp-meta{font-size:12px;color:#8a8f97}\n" +
+      ".res-body{font-size:14px}\n" +
+      "@media print{body{padding:0}.wrap{max-width:none}}\n" +
+      "</style>\n</head>\n<body>\n" +
+      '<div class="wrap">\n' +
+      '<div class="exp-head"><div class="exp-name">' + escHtml(name) + "</div>" +
+      '<div class="exp-meta">' + escHtml(meta) + "</div></div>\n" +
+      '<div class="res-body">' + body + "</div>\n" +
+      "</div>\n</body>\n</html>";
+  }
+
+  function escHtml(s) {
+    return String(s == null ? "" : s)
+      .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+  }
+
+  /* 文件名里不能有 \ / : * ? " < > | */
+  function safeFileName(s) {
+    return String(s || "").replace(/[\\/:*?"<>|]/g, "-").replace(/\s+/g, " ").trim();
+  }
+
+  function exportSummary() {
+    var rec = currentResult();
+    if (!rec) { toast("这个群还没有总结"); return; }
+    if (!rec.body) { toast("这份总结是空的"); return; }
+
+    var html = buildSummaryHtml(rec);
+    var stamp = (rec.date || "").replace(/[^\d]/g, "") + "_" +
+                (rec.hm || "").replace(/[^\d]/g, "");
+    var fname = safeFileName(rec.name + "_" + stamp) + ".html";
+
+    var blob = new Blob([html], { type: "text/html;charset=utf-8" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = fname;
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    toast("已导出 " + fname);
   }
 
   async function exportMarkdown() {
