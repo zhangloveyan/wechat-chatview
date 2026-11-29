@@ -1626,20 +1626,16 @@
     }
     box.innerHTML = mmState.models.map(function (m) {
       var host = (m.baseUrl || "").replace(/^https?:\/\//, "").replace(/\/.*$/, "");
-      var delayed = m.lastTest ? m.lastTest.at : "";
-      // 测试过就在卡片上标出来，不用点进去看
-      var badge = "";
-      if (m.lastTest) {
-        badge = m.lastTest.ok
-          ? '<span class="mm-test ok" title="' + esc(m.lastTest.at) + '">✓</span>'
-          : '<span class="mm-test bad" title="' + esc(m.lastTest.at) + '">✕</span>';
-      }
+      /* 测试结果不放卡片上。
+         原来用绿色 ✓ 标"测试通过"，但绿色在这个界面里还有"正在使用"的含义，
+         两个绿标记摆在一起，用户分不清哪个是选中、哪个是状态。
+         现在卡片只负责"选哪个"，测试结果在右侧详情里看。 */
       /* 布局：圆点 | 内容（三行）| 删除
          测试状态从标题行挪走 —— 塞在标题旁边会把名字挤到换行。 */
       return '<div class="pm-card mm-card" data-mid="' + esc(m.id) + '">' +
         '<span class="pm-radio"><i></i></span>' +
         '<div class="pm-body">' +
-          '<div class="mm-line1"><span class="mm-name">' + esc(m.name) + "</span>" + badge + "</div>" +
+          '<div class="mm-line1"><span class="mm-name">' + esc(m.name) + "</span></div>" +
           '<div class="mm-host">' + esc(host || "未填地址") + "</div>" +
           '<div class="mm-meta">' + esc(m.model || "未填模型名") +
             '<span class="mm-dot">·</span>温度 ' + m.temperature + "</div>" +

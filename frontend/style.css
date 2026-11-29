@@ -1014,14 +1014,13 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .mm-newbox .inp{flex:1 1 100%;min-width:0;height:30px;font-size:var(--fs-sm);
   background:var(--card);border-color:var(--accent-line)}
 .mm-newbox .inp:focus{box-shadow:0 0 0 3px rgba(7,193,96,.14)}
-.mm-newok{flex:0 0 auto;height:26px;padding:0 14px;border-radius:6px;
-  background:var(--accent);color:#fff;font-size:var(--fs-xs);font-weight:500;
-  margin-left:auto}
+/* 确认/取消用图标按钮：两个字挤在小方块里不好看 */
+.mm-newok,.mm-newx{flex:0 0 auto;width:26px;height:26px;border-radius:6px;
+  display:inline-flex;align-items:center;justify-content:center}
+.mm-newok{background:var(--accent);color:#fff;margin-left:auto}
 .mm-newok:hover{background:var(--accent-ink)}
-.mm-newx{flex:0 0 auto;height:26px;padding:0 10px;border-radius:6px;
-  color:var(--text-2);font-size:var(--fs-xs);background:var(--card);
-  border:1px solid var(--line)}
-.mm-newx:hover{background:var(--chip)}
+.mm-newx{color:var(--text-3);background:var(--card);border:1px solid var(--line)}
+.mm-newx:hover{background:var(--chip);color:var(--text-2)}
 
 /* 「+ 新增」按钮：描边款，不用实心绿 ——
    实心绿会和卡片里的"使用中"选中态撞色，分不清哪个是按钮哪个是状态。 */

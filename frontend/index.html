@@ -424,8 +424,20 @@
                     <!-- 新增输入行：不用 prompt 弹窗，就地输入名字，回车即建 -->
                     <div class="mm-newbox" id="mmNewBox" hidden>
                       <input class="inp" id="mmNewName" placeholder="新模型的名字" maxlength="30">
-                      <button class="mm-newok" id="mmNewOk" type="button">建</button>
-                      <button class="mm-newx" id="mmNewCancel" type="button">取消</button>
+                      <button class="mm-newok" id="mmNewOk" type="button" title="确认新建">
+                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none"
+                             stroke="currentColor" stroke-width="2.5"
+                             stroke-linecap="round" stroke-linejoin="round">
+                          <path d="M20 6L9 17l-5-5"/>
+                        </svg>
+                      </button>
+                      <button class="mm-newx" id="mmNewCancel" type="button" title="取消">
+                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none"
+                             stroke="currentColor" stroke-width="2.5"
+                             stroke-linecap="round">
+                          <path d="M18 6L6 18M6 6l12 12"/>
+                        </svg>
+                      </button>
                     </div>
                     <div class="pm-cards" id="mmCards"></div>
                   </div>
