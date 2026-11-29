@@ -235,7 +235,7 @@ chatview/
 依据许可的 Notices 条款，分发本项目或其修改版时必须：
 
 1. 附带许可条款全文，或指向 <https://polyformproject.org/licenses/noncommercial/1.0.0/> 的链接；
-2. 保留 `LICENSE` 首行的 `Required Notice: Copyright (c) 2026 zhangloveyan`；
+2. 保留仓库根目录的 `NOTICE` 文件，其中含 `Required Notice: Copyright (c) 2026 zhangloveyan`；
 3. 在 README 或产品说明中注明「本项目基于 chatview 二次开发」，并给出原仓库地址。
 
 **商业授权**：确需商用请联系作者单独授权。
