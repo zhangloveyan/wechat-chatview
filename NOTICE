@@ -1,12 +1,17 @@
 chatview
-Copyright (c) 2026 zhangloveyan
+Copyright (C) 2026 zhangloveyan
 https://github.com/zhangloveyan/wechat-chatview
 
-Required Notice: Copyright (c) 2026 zhangloveyan (https://github.com/zhangloveyan/wechat-chatview)
+本程序是自由软件，以 GNU Affero 通用公共许可证第 3 版（AGPL-3.0）授权，全文见 LICENSE。
+This program is free software, licensed under the GNU Affero General Public
+License version 3 (AGPL-3.0). See LICENSE for the full text.
 
-本软件以 PolyForm Noncommercial License 1.0.0 授权，全文见 LICENSE。
-License text: https://polyformproject.org/licenses/noncommercial/1.0.0/
+附加条款（依据 AGPL-3.0 第 7 条 (b) 款）：
+分发本程序或其修改版、或通过网络向他人提供其服务时，必须保留本 NOTICE 文件，
+并在说明文档或用户界面中注明「基于 chatview」及上方的原仓库地址。
 
-二次开发与分发时，必须保留本 NOTICE 文件，并注明原仓库地址。
-When you distribute this software or works based on it, you must keep this
-NOTICE file and credit the original repository above.
+Additional term (under AGPL-3.0 section 7(b)):
+When you convey this program or a modified version, or make it available to
+users over a network, you must keep this NOTICE file and credit "chatview"
+together with the original repository URL above, in your documentation or
+user interface.
