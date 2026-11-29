@@ -160,8 +160,8 @@ def create(label: str, desc: str, text: str, builtin: list[dict]) -> dict:
         "desc": (desc or "").strip(),
         "text": text if isinstance(text, str) else "",
     })
-    # 新建后直接切过去 —— 建了就想用，不然还要再点一次
-    data["selected"] = pid
+    # 不自动切过去：新建的往往还要先填内容才能用，
+    # 自动切走会让用户离开当前正在看的那个，反而碍事。
     _write(data)
     return list_all(builtin)
 

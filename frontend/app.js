@@ -1679,9 +1679,7 @@
         label: label, desc: "", text: PM_NEW_SKELETON,
       }));
       pmHideNew();
-      toast("已新建「" + label + "」，改「关注重点」后点保存");
-      var t2 = $("gPrompt");
-      if (t2) { t2.focus(); t2.setSelectionRange(0, 0); }
+      toast("已新建「" + label + "」，点卡片切过去再编辑");
     } catch (e) { toast("新建失败：" + e.message); }
   }
 
@@ -1853,13 +1851,11 @@
     var name = (input ? input.value : "").trim();
     if (!name) { if (input) input.focus(); return; }
     try {
-      // 新建空模型，然后自动切过去 —— 建了就想用
-      var d = await mmFetch("/api/models/create", { name: name });
-      var created = d.models[d.models.length - 1];
-      mmApply(await mmFetch("/api/models/select", { id: created.id }));
+      /* 新建后不自动切过去 —— 空模型还要填地址密钥才能用，
+         自动切走会让人离开当前正在编辑的那个。留在原处，用户自己点。 */
+      mmApply(await mmFetch("/api/models/create", { name: name }));
       mmHideNew();
-      toast("已新增「" + name + "」，填好地址和密钥后点保存");
-      $("mmBase").focus();
+      toast("已新增「" + name + "」，点卡片切过去再填写");
     } catch (e) { toast("新增失败：" + e.message); }
   }
 
