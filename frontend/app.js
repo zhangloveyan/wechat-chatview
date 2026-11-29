@@ -2894,9 +2894,10 @@
     var span = dayKey(times[0]) === dayKey(times[times.length - 1])
       ? fmtMD(times[0]) + " " + hm(t0) + " 至 " + hm(t1)
       : fmtMD(times[0]) + " " + hm(t0) + " 至 " + fmtMD(times[times.length - 1]) + " " + hm(t1);
-    return "结论\n本次共整理 " + items.length + " 条消息，覆盖 " + span + "。\n" +
-      "关键数据\n主要发言人：" + who.slice(0, 6).map(function (n) { return n + "（" + senders[n] + " 条）"; }).join("、") + "\n" +
-      "待办\n接入大模型后，此处将输出四段结构化总结。\n" +
+    // 段与段之间空一行：guessHeadings 靠空行分组识别标题，不空行会塌成一整段
+    return "结论\n本次共整理 " + items.length + " 条消息，覆盖 " + span + "。\n\n" +
+      "关键数据\n主要发言人：" + who.slice(0, 6).map(function (n) { return n + "（" + senders[n] + " 条）"; }).join("、") + "\n\n" +
+      "待办\n接入大模型后，此处将输出四段结构化总结。\n\n" +
       "待确认\n当前为本地降级结果，未调用任何模型。";
   }
 
@@ -3454,257 +3455,503 @@
   }
 
   /* ================= 导出总结为 HTML =================
-     目标：双击打开就能看，样式和界面一致，不依赖外部文件。
+     目标：双击就能打开的独立文件，不依赖任何外部资源。
 
-     样式不手写第二份 —— 从已加载的样式表里挑出命中总结类的规则，
-     连 CSS 变量一起内嵌。这样改了 style.css，导出文件自动跟着变。
+     总结的来源形态很多，导出必须通用：
+       JSON 模板（内置三个）  → <div class="sec">        renderJsonSummary
+       Markdown / 自定义提示词 → <section class="blk">   mdRender
+       早期结果               → <h4>标题</h4> + 列表 / 文字
+       定时任务               → 存的是模型原文（JSON 或 Markdown），没渲染过
+     做法：先把这些形态统一拆成「标题 + 内容」的段落列表，再套一份报告模板。
+     模板只认段落，不认具体标题 —— 自定义提示词写什么标题都能正常排版。
 
-     为什么不用 getComputedStyle 逐元素内联：那样每个元素都带一长串
-     style，文件能涨到几百 KB，而且没法维护。 */
+     样式写死一份专供导出（不从界面样式表抽取：抽取版踩过 button 重置、
+     白底白卡片、字号继承三次坑）。所有段落同一套中性样式，
+     不按标题关键字猜颜色 —— 自定义标题猜不准，猜出来整页像彩虹。 */
 
-  /* ===== 导出用样式：完全独立，不抽原 stylesheet =====
-     之前那版从 document.styleSheets 里筛规则，踩了三次坑：
-       漏 button 重置 → 标题下多 2px 黑边
-       白底白卡片 → 边框看不见
-       button 默认字号 → 卡片标题比正文还小
-     现在写死一份专供导出的样式，宽页面阅读优化，不受界面样式变动影响。 */
   // 导出模板里用 escHtml，和界面里的 esc 是同一套转义
   function escHtml(s) { return esc(s); }
 
   function exportCss() {
     return `
+:root{--page:#f7f5f0;--ink:#17181a;--ink2:#45484d;--muted:#8a8d92;--rule:#dcd8ce;--rule2:#e9e5dc;--red:#c8401a;--red-l:#f07a4a;--gold:#94600a;--gold-soft:#f8ecd2;--dark:#18191b;--num:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,"Helvetica Neue",sans-serif}
 *{box-sizing:border-box;margin:0;padding:0}
-body{background:#e9ebee;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;color:#111827;line-height:1.65;-webkit-font-smoothing:antialiased}
-.page{max-width:740px;margin:0 auto;padding:32px 18px 64px}
+html{scroll-behavior:smooth;-webkit-text-size-adjust:100%}
+body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,BlinkMacSystemFont,"Segoe UI","PingFang SC","Hiragino Sans GB","Microsoft YaHei",sans-serif;-webkit-font-smoothing:antialiased}
 
-.cover{position:relative;border-radius:16px;padding:30px 30px 26px;color:#fff;overflow:hidden;background:linear-gradient(125deg,#07211a 0%,#0b3226 38%,#114b34 72%,#1a6344 100%)}
-.cover .mesh{position:absolute;inset:0;opacity:.07;background-image:linear-gradient(#fff 1px,transparent 1px),linear-gradient(90deg,#fff 1px,transparent 1px);background-size:26px 26px}
-.cover .glow{position:absolute;right:-60px;top:-90px;width:260px;height:260px;border-radius:50%;background:radial-gradient(circle,rgba(14,207,106,.32),transparent 68%)}
-.cover .glow2{position:absolute;left:38%;bottom:-110px;width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,rgba(7,193,96,.16),transparent 70%)}
-.cv-in{position:relative;z-index:1}
-.cv-top{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:14px}
-.cv-tag{display:inline-flex;align-items:center;gap:6px;font-size:8.5px;letter-spacing:.19em;color:#7fb599;font-weight:600}
-.cv-tag i{width:4px;height:4px;border-radius:50%;background:#0ecf6a;box-shadow:0 0 0 3px rgba(14,207,106,.20)}
-.cv-count{display:inline-flex;align-items:baseline;gap:4px;padding:3px 10px;border-radius:99px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.10);font-size:9.5px;color:#8fbda6}
-.cv-count b{font-size:13px;font-weight:600;color:#fff;font-variant-numeric:tabular-nums}
-.cv-name{font-size:27px;font-weight:600;letter-spacing:-.035em;line-height:1.22;background:linear-gradient(96deg,#fff 0%,#f0fff7 42%,#9de8bd 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;text-shadow:0 2px 20px rgba(14,207,106,.18)}
-.cv-rule{height:1px;margin:14px 0 12px;background:linear-gradient(90deg,rgba(14,207,106,.55),rgba(14,207,106,.10),transparent)}
-.cv-meta{display:flex;align-items:center;gap:9px;flex-wrap:wrap;font-size:10.5px;color:#6d9a84}
-.cv-meta b{font-weight:400;color:#3d6b58}
+/* ---- 报头：深色通栏 ---- */
+.mast{background:var(--dark);color:#fff}
+.mast-in{max-width:1080px;margin:0 auto;padding:56px 32px 44px;display:flex;align-items:flex-end;justify-content:space-between;gap:40px}
+.kicker{display:flex;align-items:center;gap:12px;font-size:12.5px;font-weight:600;letter-spacing:.28em;color:var(--red-l);margin-bottom:16px}
+.kicker::before{content:"";width:24px;height:2px;background:currentColor}
+.mast h1{font-size:38px;line-height:1.25;font-weight:700;letter-spacing:.01em}
+.meta{display:flex;flex-wrap:wrap;margin-top:16px;font-size:13px;color:#9a9ea5}
+.meta span+span::before{content:"/";margin:0 11px;color:#4a4d53}
+.stats{flex:none;display:flex}
+.stat{text-align:right;padding-left:28px}
+.stat+.stat{margin-left:28px;border-left:1px solid #34363b}
+.stat b{display:block;font-size:42px;line-height:1;font-weight:300;font-variant-numeric:tabular-nums}
+.stat span{display:block;margin-top:10px;font-size:12px;letter-spacing:.14em;color:#9a9ea5}
 
-.navbar{position:sticky;top:0;z-index:20;margin:14px 0 0;padding:8px 0;background:rgba(233,235,238,.92);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
-.nav{display:flex;gap:6px;flex-wrap:wrap}
-.nav a{display:inline-flex;align-items:center;gap:5px;padding:5px 11px 5px 12px;border-radius:99px;background:#fff;border:1px solid #e2e6ea;font-size:11.5px;color:#4d5862;text-decoration:none}
-.nav a:hover{border-color:#a9dcc1;background:#f4fbf7}
-.nav a b{font-weight:600;color:#07984f;font-size:11px;font-variant-numeric:tabular-nums}
+/* ---- 版面：窄目录 + 正文 ---- */
+.wrap{max-width:1080px;margin:0 auto;padding:52px 32px 96px;display:grid;grid-template-columns:128px minmax(0,1fr);gap:56px;align-items:start}
+.wrap.no-toc{display:block;max-width:844px}
+.toc{position:sticky;top:32px;font-size:13px}
+.toc-h{font-size:11.5px;letter-spacing:.24em;color:var(--muted);margin-bottom:12px}
+.toc nav{display:flex;flex-direction:column}
+.toc a{display:flex;gap:9px;padding:5px 0;color:var(--muted);text-decoration:none;line-height:1.5}
+.toc a:hover{color:var(--ink)}
+.toc a.on{color:var(--ink);font-weight:600}
+.toc a.on .toc-n{color:var(--red)}
+.toc-n{flex:none;font-family:var(--num);font-variant-numeric:tabular-nums;font-size:11.5px;padding-top:1px}
+.toc-t{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.doc{min-width:0;max-width:780px;overflow-wrap:anywhere}
 
-.paper{background:#fff;border-radius:16px;padding:0 30px 38px;margin-top:12px;box-shadow:0 2px 14px rgba(13,42,31,.06)}
-.blk{padding-top:30px;scroll-margin-top:60px}
-.blk-head{display:flex;align-items:center;gap:10px;margin-bottom:15px}
-.blk-num{flex:0 0 auto;width:24px;height:24px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:600}
-.blk-title{font-size:15.5px;font-weight:600;letter-spacing:-.01em;color:#0f1a14}
-.blk-line{flex:1;height:1px;background:linear-gradient(90deg,#e8ebee,transparent)}
+/* ---- 段落：黑色粗线开头，编号 + 标题 ---- */
+.intro{margin-bottom:44px;font-size:16.5px;color:var(--ink2)}
+.part{border-top:2px solid var(--ink);padding-top:16px;margin-bottom:60px;scroll-margin-top:24px}
+.part-hd{display:flex;align-items:baseline;gap:14px;margin-bottom:22px}
+.part-n{flex:none;font-family:var(--num);font-variant-numeric:tabular-nums;font-size:14px;font-weight:700;color:var(--red)}
+.part-title{flex:1;min-width:0;font-size:23px;line-height:1.35;font-weight:700}
+.part-c{flex:none;font-size:12.5px;color:var(--muted)}
 
-.concl-box{background:linear-gradient(135deg,#f2fbf6 0%,#e9f8f0 100%);border:1px solid #d3eedf;border-radius:12px;padding:4px 18px}
-.cl{display:flex;gap:12px;padding:13px 0;border-bottom:1px dashed #cbe7d9}
-.cl:last-child{border-bottom:0}
-.cl-n{flex:0 0 auto;width:21px;height:21px;border-radius:50%;background:#0aa35c;color:#fff;font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;margin-top:1px}
-.cl-t{flex:1;font-size:13.8px;color:#12241c;line-height:1.75}
+/* ---- 正文基础 ---- */
+.doc p{margin:0 0 12px}
+.doc p:last-child{margin-bottom:0}
+.doc strong{font-weight:700}
+.doc a{color:inherit;text-decoration:underline;text-decoration-color:var(--red);text-decoration-thickness:1px;text-underline-offset:3px}
+.doc a:hover{color:var(--red)}
+.doc code{font-family:Consolas,"Cascadia Mono",Menlo,monospace;font-size:.86em;background:#ece8df;padding:1px 5px;border-radius:3px}
+.doc ul,.doc ol{list-style:none}
+.doc ul:not(.qlist)>li{position:relative;padding:11px 0 11px 24px;border-bottom:1px solid var(--rule2)}
+.doc ul:not(.qlist)>li:first-child{padding-top:0}
+.doc ul:not(.qlist)>li:first-child::before{top:calc(.9em - 1px)}
+.doc ul:not(.qlist)>li:last-child{border-bottom:0;padding-bottom:0}
+.doc ul:not(.qlist)>li::before{content:"";position:absolute;left:0;top:calc(11px + .9em - 1px);width:10px;height:2px;background:var(--ink)}
+.doc ul>li:has(+li.li-why){border-bottom:0;padding-bottom:4px}
+.doc ul>li.li-why{padding-top:0;font-size:14px;color:var(--muted)}
+.doc ul>li.li-why::before{display:none}
+.doc ol{counter-reset:o}
+.doc ol>li{position:relative;padding:11px 0 11px 36px;border-bottom:1px solid var(--rule2);counter-increment:o}
+.doc ol>li:last-child{border-bottom:0}
+.doc ol>li::before{content:counter(o,decimal-leading-zero);position:absolute;left:0;top:13px;font-family:var(--num);font-variant-numeric:tabular-nums;font-size:13px;font-weight:700;color:var(--red)}
+.doc blockquote{margin:14px 0;padding:2px 0 2px 18px;border-left:2px solid var(--ink);color:var(--ink2)}
+.doc hr{border:0;border-top:1px solid var(--rule);margin:24px 0}
+.doc p+ul,.doc p+ol,.doc ul+p,.doc ol+p,.doc ul+ul{margin-top:14px}
+.rawtext{color:var(--ink2)}
 
-.card{position:relative;border:1px solid #e6eaed;border-radius:11px;margin-bottom:14px;overflow:hidden;background:#fff}
-.card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3.5px;background:linear-gradient(180deg,#07c160,#0a9a53)}
-.card-hd{padding:15px 18px 0 20px;display:flex;align-items:flex-start;gap:9px}
-.card-idx{flex:0 0 auto;font-size:9.5px;font-weight:600;color:#07a356;background:#eefaf3;border-radius:4px;padding:2px 6px;margin-top:2px}
-.card-t{flex:1;font-size:14.5px;font-weight:600;color:#0f1a14;line-height:1.45}
-.card-s{padding:5px 18px 0 20px;font-size:12px;color:#6b7280;line-height:1.6}
-.qlist{padding:3px 18px 13px 20px;margin-top:6px}
-.q{padding:9px 0;border-bottom:1px dashed #eef1f3}
-.q:last-child{border-bottom:0;padding-bottom:0}
-.q-meta{display:flex;align-items:center;gap:7px;margin-bottom:4px}
-.q-who{font-size:11px;font-weight:600;color:#1565a8}
-.q-date{font-size:9.5px;color:#adb3ba}
-.q-quote{font-size:12.5px;color:#1a2320;line-height:1.68;padding-left:9px;border-left:2px solid #dcefe4}
-.q-why{font-size:11.5px;color:#8b9199;line-height:1.6;margin-top:5px;padding-left:11px;position:relative}
-.q-why::before{content:"";position:absolute;left:0;top:7px;width:4.5px;height:4.5px;border-radius:50%;background:#cfe6da}
+/* ---- 结论：大字号，编号统一成 01 02 ---- */
+.concl{counter-reset:c}
+.concl-row{display:grid;grid-template-columns:44px minmax(0,1fr);align-items:baseline;padding:14px 0;border-bottom:1px solid var(--rule2)}
+.concl-row:first-child{padding-top:0}
+.concl-row:last-child{border-bottom:0;padding-bottom:0}
+.concl-n{font-size:0;counter-increment:c}
+.concl-n::before{content:counter(c,decimal-leading-zero);font:700 14px var(--num);color:var(--red)}
+.concl-t{font-size:18px;line-height:1.7;font-weight:500}
 
-/* Markdown 区块的通用容器 */
-.md-body{padding-top:2px}
-.md-p{font-size:13.5px;color:#1a2320;line-height:1.75;margin:0 0 10px}
-.md-p:last-child{margin-bottom:0}
-.md-p strong{font-weight:600;color:#0f1a14}
-.md-ol{margin:0;padding:0;list-style:none;counter-reset:mdo}
-.md-ol li{position:relative;padding:7px 0 7px 26px;font-size:13.5px;color:#1a2320;line-height:1.72;counter-increment:mdo}
-.md-ol li::before{content:counter(mdo);position:absolute;left:0;top:8px;width:18px;height:18px;border-radius:50%;background:#e8f7ee;color:#07984f;font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center}
-.md-q{margin:8px 0;padding:8px 0 8px 12px;border-left:2px solid #dce7e0;font-size:13px;color:#4d5862;line-height:1.7}
-.md-hr{height:1px;border:0;background:#eef0f2;margin:14px 0}
-.md-body a{color:#07984f;text-decoration:underline;text-underline-offset:2px}
-.md-body code{font-family:ui-monospace,Menlo,monospace;font-size:.92em;background:#f1f3f5;padding:1px 4px;border-radius:3px}
+/* ---- 话题分组：标题 + 摘要 + 发言记录 ---- */
+.grp{padding-bottom:30px;margin-bottom:30px;border-bottom:1px dashed var(--rule)}
+.grp:last-child{padding-bottom:0;margin-bottom:0;border-bottom:0}
+.grp-head{margin-bottom:12px}
+.grp-title{display:block;font-size:18.5px;font-weight:700;line-height:1.5}
+.grp-sum{display:block;margin-top:4px;font-size:14.5px;color:var(--ink2)}
+.qlist>li{padding:13px 0;border-top:1px solid var(--rule2)}
+.qlist>li:last-child{padding-bottom:0}
+.qlist>li.qi{display:grid;grid-template-columns:132px minmax(0,1fr);column-gap:24px}
+.qi-meta{grid-column:1;grid-row:1/span 2;display:flex;flex-direction:column;padding-top:3px;font-size:13px;line-height:1.5}
+.qi-who{font-weight:600;color:var(--ink)}
+.qi-date{margin-top:2px;font-family:var(--num);font-variant-numeric:tabular-nums;font-size:11.5px;color:var(--muted)}
+.qi-quote{grid-column:2}
+.qi-quote:first-child,.qi-quote:first-child~.qi-why{grid-column:1/-1}
+.qi-why,.qlist .why{position:relative;grid-column:2;margin-top:6px;padding-left:20px;font-size:13.5px;line-height:1.7;color:var(--muted)}
+.qi-why::before,.qlist .why::before{content:"↳";position:absolute;left:0;top:0;color:var(--red)}
+.empty-q{font-size:14px;color:var(--muted)}
 
-.lst-wrap{border-radius:10px;padding:2px 16px}
-.lst{list-style:none}
-.lst li{position:relative;padding:9px 0 9px 20px;font-size:13px;color:#1a2320;line-height:1.72;border-bottom:1px solid rgba(0,0,0,.04)}
-.lst li:last-child{border-bottom:0}
-.lst li::before{content:"";position:absolute;left:3px;top:16px;width:5.5px;height:5.5px;border-radius:1.5px;transform:rotate(45deg)}
+/* ---- 存疑标记 ---- */
+.dtag{display:inline-block;margin-left:8px;padding:0 7px;border-radius:3px;background:var(--gold-soft);color:var(--gold);font-size:12.5px;line-height:1.8;vertical-align:1px}
+.doubt-only .dtag{margin:0 8px 0 0}
 
-.k-green .blk-num{background:#e8f7ee;color:#07984f}
-.k-green .lst-wrap{background:#f4fbf7;border:1px solid #d9efe3}
-.k-green .lst li::before{background:#0eb56a}
-.k-amber .blk-num{background:#fdf3e3;color:#b57708}
-.k-amber .lst-wrap{background:#fefaf3;border:1px solid #f8ecd8}
-.k-amber .lst li::before{background:#e8a838}
-.k-blue .blk-num{background:#e9f2fb;color:#1565a8}
-.k-blue .lst-wrap{background:#f4f9fe;border:1px solid #dae8f6}
-.k-blue .lst li::before{background:#3d8ed0}
-.k-red .blk-num{background:#fdeeee;color:#b23a35}
-.k-red .lst-wrap{background:#fef6f5;border:1px solid #f7e0dd}
-.k-red .lst li::before{background:#d96860}
-.k-gray .blk-num{background:#f1f3f5;color:#5b6570}
-.k-gray .lst-wrap{background:#fafbfc;border:1px solid #eaedf0}
-.k-gray .lst li::before{background:#9aa4ae}
+/* ---- 链接：说明在上，地址在下 ---- */
+.linkrow{display:flex;flex-direction:column-reverse;padding:12px 0;border-bottom:1px solid var(--rule2)}
+.linkrow:first-child{padding-top:0}
+.linkrow:last-child{border-bottom:0;padding-bottom:0}
+.linkrow .lkw{font-weight:500}
+.doc .linkrow .lk{margin-top:2px;font-family:var(--num);font-variant-numeric:tabular-nums;font-size:12px;color:var(--muted);text-decoration:none;word-break:break-all}
+.doc .linkrow .lk:hover{color:var(--red)}
 
-.foot{margin-top:32px;padding-top:15px;border-top:1px solid #eef0f2;display:flex;justify-content:space-between;font-size:10px;color:#b0b5bc}
-button{font-family:inherit;font-size:inherit;border:0;background:none;cursor:pointer;color:inherit;padding:0;text-align:left}
+.ft{display:flex;justify-content:space-between;gap:12px;padding-top:14px;border-top:1px solid var(--rule);font-size:12px;color:var(--muted)}
 
-html{scroll-behavior:smooth}
-@media print{body{background:#fff}.page{max-width:none;padding:0}.cover{border-radius:0}.paper{box-shadow:none}.nav,.navbar{display:none}.blk{page-break-inside:avoid}}
-@media (max-width:640px){.cover{padding:22px 20px 20px}.cv-name{font-size:21px}.paper{padding:0 18px 30px}.card-hd,.card-s,.qlist{padding-left:16px;padding-right:13px}}
+@media (max-width:900px){
+  body{font-size:15px}
+  .mast-in{display:block;padding:36px 18px 30px}
+  .mast h1{font-size:27px}
+  .stats{margin-top:26px}
+  .stat{text-align:left;padding-left:0}
+  .stat+.stat{padding-left:24px;margin-left:24px}
+  .stat b{font-size:30px}
+  .wrap{display:block;padding:0 0 56px}
+  .wrap.no-toc{padding-top:32px}
+  .toc{position:sticky;top:0;z-index:5;margin-bottom:32px;padding:0 18px;background:rgba(247,245,240,.95);-webkit-backdrop-filter:blur(8px);backdrop-filter:blur(8px);border-bottom:1px solid var(--rule)}
+  .toc-h{display:none}
+  .toc nav{flex-direction:row;gap:20px;overflow-x:auto;scrollbar-width:none}
+  .toc nav::-webkit-scrollbar{display:none}
+  .toc a{flex:none;padding:12px 0 10px;border-bottom:2px solid transparent}
+  .toc a.on{border-bottom-color:var(--red)}
+  .toc-t{overflow:visible}
+  .doc{padding:0 18px}
+  .part{margin-bottom:48px;scroll-margin-top:60px}
+  .part-title{font-size:20px}
+  .concl-row{grid-template-columns:34px minmax(0,1fr)}
+  .concl-t{font-size:16.5px}
+  .qlist>li.qi{display:block}
+  .qi-meta{flex-direction:row;align-items:baseline;gap:10px;padding:0;margin-bottom:4px}
+  .qi-date{margin:0}
+}
+@media print{
+  body{background:#fff;font-size:11.5pt}
+  .mast{background:none;color:var(--ink);border-bottom:2px solid var(--ink)}
+  .mast-in{padding:0 0 18px}
+  .kicker{color:var(--red)}
+  .meta,.stat span{color:var(--muted)}
+  .stat+.stat{border-color:var(--rule)}
+  .toc{display:none}
+  .wrap,.wrap.no-toc{display:block;max-width:none;padding:24px 0 0}
+  .doc{max-width:none}
+  .grp,.concl-row,.qlist>li,.linkrow{break-inside:avoid}
+  .part-hd{break-after:avoid}
+}
 `;
   }
 
-  /* 把折叠的卡片全部展开：导出的文件是静态的，内容应该都看得见 */
-  function expandAllGroups(html) {
-    var box = document.createElement("div");
-    box.innerHTML = html;
-    box.querySelectorAll(".grp").forEach(function (g) {
-      g.classList.remove("collapsed");
-      var body = g.querySelector(".grp-body");
-      if (body) body.hidden = false;
-      var tog = g.querySelector(".grp-tog");
-      if (tog) tog.style.display = "none";
-    });
-    return box.innerHTML;
+  /* 导出页的小脚本：滚动时高亮当前段落的目录项。没有它页面也完整可读。 */
+  function exportJs() {
+    return "(function(){var l=document.querySelectorAll('.toc a');" +
+      "if(!l.length||!('IntersectionObserver' in window))return;var m={};" +
+      "l.forEach(function(a){m[a.getAttribute('href').slice(1)]=a});" +
+      "function on(a){l.forEach(function(x){x.classList.toggle('on',x===a)});" +
+      "if(window.innerWidth<=900){var n=a.parentNode;n.scrollLeft=a.offsetLeft-n.clientWidth/2+a.clientWidth/2}}" +
+      "var o=new IntersectionObserver(function(es){es.forEach(function(e){if(e.isIntersecting&&m[e.target.id])on(m[e.target.id])})}," +
+      "{rootMargin:'-15% 0px -75% 0px'});" +
+      "document.querySelectorAll('.part').forEach(function(s){o.observe(s)});on(l[0])})();";
   }
 
-  /* 从渲染好的 body 里抽出导航项：标题 + 条目数。
-     不依赖固定标题，有几段就生成几个。 */
-  function collectNav(html) {
+  /* ---------- 第一步：把各种形态的正文统一成段落列表 ---------- */
+
+  /* 正文转 DOM。定时任务存的是模型原文，先走一遍界面同款渲染。 */
+  function exportSource(body) {
+    var src = String(body || "").trim();
     var box = document.createElement("div");
-    box.innerHTML = html;
-    var out = [];
+    box.innerHTML = /^</.test(src) ? src
+      : (parseSummaryJson(src) ? normBody(src) : (legacyText(src) || normBody(src)));
+    // 外面只包了一层无类名的 div：剥掉，否则整篇会被当成一个无标题段
+    for (;;) {
+      var kids = Array.prototype.filter.call(box.childNodes, function (n) {
+        return n.nodeType === 1 || (n.nodeType === 3 && n.nodeValue.trim());
+      });
+      if (kids.length !== 1 || kids[0].tagName !== "DIV" || kids[0].className) break;
+      box.innerHTML = kids[0].innerHTML;
+    }
+    return box;
+  }
 
-    /* 两条渲染路径产出不同的外壳：
-         Markdown → <section class="blk k-*">
-         JSON     → <div class="sec">
-       这里统一处理，导出模板只认 .blk，所以先把 .sec 转成 .blk。 */
-    /* 类名映射：界面渲染用的类 → 导出样式用的类。
-       两套类名不一致是因为界面样式和导出样式独立维护，
-       这里做桥接，避免在导出 CSS 里重复定义一套界面样式。 */
-    var CLASS_MAP = {
-      "concl": "", "concl-row": "cl", "concl-n": "cl-n", "concl-t": "cl-t",
-      "grp": "card", "grp-head": "card-hd", "grp-txt": "", "grp-title": "card-t",
-      "grp-sum": "card-s", "grp-body": "qlist", "grp-tog": "",
-      "qlist": "qlist", "qi": "q", "qi-meta": "q-meta",
-      "qi-who": "q-who", "qi-date": "q-date", "qi-quote": "q-quote", "qi-why": "q-why",
-      "plain": "lst-wrap", "actions": "", "facts": "", "tips": "", "risks": "",
-      "linklist": "lst-wrap", "linkrow": "q",
-    };
+  /* 一段内容是否只有文字（没有列表、卡片等结构）。
+     这种段落可能是没解析开的原文，值得再试着解析一次。 */
+  function textOnly(nodes) {
+    function flat(n) {
+      return n.nodeType !== 1 || n.tagName === "BR" ||
+        (/^(P|DIV)$/.test(n.tagName) && Array.prototype.every.call(n.childNodes, function (c) {
+          return c.nodeType !== 1 || c.tagName === "BR";
+        }));
+    }
+    return nodes.length > 0 && nodes.every(flat);
+  }
 
-    function remap(root) {
-      root.querySelectorAll("[class]").forEach(function (el) {
-        var parts = String(el.className).split(/\s+/).filter(Boolean);
-        var next = [];
-        parts.forEach(function (c) {
-          if (c in CLASS_MAP) {
-            if (CLASS_MAP[c]) next.push(CLASS_MAP[c]);
-          } else {
-            next.push(c);
-          }
-        });
-        el.className = next.join(" ");
+  function nodesText(nodes) {
+    return nodes.map(function (n) {
+      if (n.nodeType === 3) return n.nodeValue;
+      if (n.nodeType !== 1) return "";
+      if (n.tagName === "BR") return "\n";
+      var t = "";
+      n.childNodes.forEach(function (c) {
+        t += c.nodeType === 3 ? c.nodeValue : (c.tagName === "BR" ? "\n" : c.textContent);
+      });
+      return t + "\n\n";
+    }).join("");
+  }
+
+  /* 早期纯文本模板的格式（没有 ## 标记，段与段之间空一行）：
+         一句话结论
+         正文……
+
+         重点内容
+
+         ### 小标题
+         摘要：一句话
+         发言人 · 11/27：「原话」
+         → 解读
+     顶层标题是「短、独立成行、后面跟内容或 ### 分组」的行；### 分组渲染成卡片。
+     认出的标题少于 2 个就不算这种格式，返回 null。 */
+  function legacyText(t) {
+    if (/^#{1,2}\s/m.test(t)) return null;
+    var groups = [], cur = [];
+    t.replace(/\r\n/g, "\n").split("\n").forEach(function (l) {
+      if (l.trim()) cur.push(l.trim());
+      else if (cur.length) { groups.push(cur); cur = []; }
+    });
+    if (cur.length) groups.push(cur);
+
+    function isHead(g, next) {
+      var h = g[0];
+      if (h.length > 20 || /[。！？.!?，,；;：:」]$/.test(h)) return false;
+      if (/^(#|[-*+·•→>]|\d+[.、)]|https?:)/.test(h)) return false;
+      return g.length >= 2 || !!(next && /^###\s/.test(next[0]));
+    }
+    function linkify(s) {
+      return esc(s).replace(/https?:\/\/[^\s<>"'，。、；）)」]+/g, function (u) {
+        return '<a href="' + u + '" target="_blank" rel="noreferrer">' + u + "</a>";
       });
     }
+    function lines(ls) {
+      if (!ls.length) return "";
+      if (ls.length === 1 && !/^→/.test(ls[0])) return "<p>" + linkify(ls[0]) + "</p>";
+      return "<ul>" + ls.map(function (l) {
+        var why = /^(→|->)/.test(l);
+        return "<li" + (why ? ' class="li-why"' : "") + ">" + linkify(l.replace(/^[-·•]\s*/, "")) + "</li>";
+      }).join("") + "</ul>";
+    }
+    function card(g) {
+      var title = g[0].replace(/^#+\s*/, ""), sum = "", items = [];
+      g.slice(1).forEach(function (l) {
+        var m = l.match(/^摘要[：:]\s*(.*)$/);
+        if (m) { sum = m[1]; return; }
+        if (/^(→|->)/.test(l) && items.length) {
+          var last = items[items.length - 1];
+          last.why += (last.why ? " " : "") + l.replace(/^(→|->)\s*/, "");
+          return;
+        }
+        var q = l.match(/^(.{1,40}?)\s*[·|]\s*([^：:]{1,16})[：:]\s*(.+)$/);
+        items.push(q ? { who: q[1], date: q[2], quote: q[3], why: "" } : { who: "", date: "", quote: l, why: "" });
+      });
+      return '<div class="grp"><div class="grp-head"><div class="grp-txt">' +
+        '<span class="grp-title">' + esc(title) + "</span>" +
+        (sum ? '<span class="grp-sum">' + esc(sum) + "</span>" : "") + "</div></div>" +
+        (items.length ? '<div class="grp-body"><ul class="qlist">' + items.map(function (it) {
+          return '<li class="qi">' +
+            (it.who ? '<div class="qi-meta"><span class="qi-who">' + esc(it.who) + "</span>" +
+              '<span class="qi-date">' + esc(it.date) + "</span></div>" : "") +
+            '<div class="qi-quote">' + linkify(it.quote) + "</div>" +
+            (it.why ? '<div class="qi-why">' + linkify(it.why) + "</div>" : "") + "</li>";
+        }).join("") + "</ul></div>" : "") + "</div>";
+    }
 
-    box.querySelectorAll(".sec").forEach(function (sec) {
-      var h = sec.querySelector(".sec-h");
-      var title = h ? h.textContent.trim() : "";
-      var blk = document.createElement("section");
-      blk.className = "blk " + mdTone(title);
-      var num = document.createElement("div");
-      num.className = "blk-head";
-      num.innerHTML = '<span class="blk-num"></span>' +
-        '<span class="blk-title">' + escHtml(title) + "</span>" +
-        '<span class="blk-line"></span>';
-      var body = document.createElement("div");
-      body.className = "md-body";
-      while (sec.firstChild) body.appendChild(sec.firstChild);
-      var oldH = body.querySelector(".sec-h");
-      if (oldH) oldH.remove();
-      remap(body);
-      blk.appendChild(num);
-      blk.appendChild(body);
-      sec.parentNode.replaceChild(blk, sec);
+    var secs = [], heads = 0, sec = null;
+    groups.forEach(function (g, i) {
+      if (isHead(g, groups[i + 1])) {
+        sec = { title: g[0], html: lines(g.slice(1)) };
+        secs.push(sec);
+        heads++;
+        return;
+      }
+      if (!sec) { sec = { title: "", html: "" }; secs.push(sec); }
+      sec.html += /^###\s/.test(g[0]) ? card(g) : lines(g);
     });
-
-    box.querySelectorAll(".blk").forEach(function (sec, i) {
-      if (!sec.id) sec.id = "x" + (i + 1);
-      var t = sec.querySelector(".blk-title");
-      var nb = sec.querySelector(".blk-num");
-      if (nb) nb.textContent = String(i + 1).padStart(2, "0");
-      /* 条目数：优先数真正的条目元素；都没有时按段落数算，
-         保证导航上的数字不为 0（0 看着像没内容）。 */
-      var n = sec.querySelectorAll("li, .cl, .q, .concl-row, .card").length;
-      if (!n) n = sec.querySelectorAll(".md-p, .md-q").length;
-      if (!n) n = 1;
-      out.push({ id: sec.id, title: t ? t.textContent.trim() : ("第 " + (i + 1) + " 段"), count: n });
-    });
-    return { nav: out, html: box.innerHTML };
+    if (heads < 2) return null;
+    return secs.map(function (s) {
+      return s.title ? '<div class="sec"><div class="sec-h">' + esc(s.title) + "</div>" + s.html + "</div>" : s.html;
+    }).join("");
   }
+
+  /* 把纯文字再解析一次，认不出结构返回 null（保持原样显示）。
+     典型：早期结果把 {"type":"json_object","content":…} 整串当正文存了。 */
+  function reparseText(text) {
+    var t = String(text || "").trim();
+    if (!t) return null;
+    var obj = parseSummaryJson(t);
+    if (obj && obj.__raw) {
+      return reparseText(obj.__raw) || obj.__raw.split(/\n{2,}/).map(function (p) {
+        return "<p>" + esc(p.trim()).replace(/\n/g, "<br>") + "</p>";
+      }).join("");
+    }
+    if (obj) return renderJsonSummary(obj);
+    var lg = legacyText(t);
+    if (lg) return lg;
+    if (/^#{1,6}\s/m.test(t)) return mdRender(t);
+    var g = guessHeadings(t);
+    return g ? mdRender(g) : null;
+  }
+
+  /* 按标题切段。认三种标题：.sec-h（JSON）、.blk-head（Markdown）、<h1>~<h6>（早期）。
+     标题之前的内容归入一个无标题段（导言）；中间的无标题块并入上一段。 */
+  function splitSections(box, depth) {
+    var out = [], cur = null;
+    function start(title) { cur = { title: title, nodes: [] }; out.push(cur); }
+    function add(n) { if (!cur) start(""); cur.nodes.push(n); }
+
+    Array.prototype.slice.call(box.childNodes).forEach(function (n) {
+      if (n.nodeType === 8 || (n.nodeType === 3 && !n.nodeValue.trim())) return;
+      if (n.nodeType === 1) {
+        if (n.classList.contains("sec") || (n.tagName === "SECTION" && n.classList.contains("blk"))) {
+          var h = n.querySelector(":scope > .sec-h, :scope > .blk-head");
+          var title = h ? (h.querySelector(".blk-title") || h).textContent.trim() : "";
+          if (h) h.remove();
+          var inner = n.querySelector(":scope > .md-body") || n;
+          if (title) start(title);
+          Array.prototype.slice.call(inner.childNodes).forEach(add);
+          return;
+        }
+        if (/^H[1-6]$/.test(n.tagName)) { start(n.textContent.trim()); return; }
+      }
+      add(n);
+    });
+
+    // 只有文字的段再解析一次（只做一层，避免反复套娃）
+    var res = [];
+    out.forEach(function (s) {
+      if (!depth && textOnly(s.nodes)) {
+        var html = reparseText(nodesText(s.nodes));
+        if (html) {
+          var b = document.createElement("div");
+          b.innerHTML = html;
+          var subs = splitSections(b, 1);
+          if (subs.length) {
+            if (!subs[0].title) subs[0].title = s.title;
+            res.push.apply(res, subs);
+            return;
+          }
+        }
+      }
+      res.push(s);
+    });
+
+    var merged = [];
+    res.forEach(function (s) {
+      var last = merged[merged.length - 1];
+      if (!s.title && last) { last.nodes.push.apply(last.nodes, s.nodes); return; }
+      merged.push(s);
+    });
+    return merged;
+  }
+
+  /* 把散落的文字和 <br> 收进 <p>；连续两个 <br> 视为分段。 */
+  var EXPORT_BLOCK = /^(DIV|UL|OL|P|BLOCKQUOTE|HR|SECTION|TABLE|PRE|H[1-6])$/;
+  function wrapLoose(el) {
+    var run = [];
+    function blank(n) { return n.nodeName === "BR" || (n.nodeType === 3 && !n.nodeValue.trim()); }
+    function flush(before) {
+      while (run.length && blank(run[0])) run.shift().remove();
+      while (run.length && blank(run[run.length - 1])) run.pop().remove();
+      if (run.length) {
+        var tmp = document.createElement("div");
+        run.forEach(function (n) { tmp.appendChild(n); });
+        tmp.innerHTML.split(/(?:<br\s*\/?>\s*){2,}/i).forEach(function (part) {
+          if (!part.trim()) return;
+          var p = document.createElement("p");
+          p.innerHTML = part;
+          el.insertBefore(p, before);
+        });
+      }
+      run = [];
+    }
+    Array.prototype.slice.call(el.childNodes).forEach(function (n) {
+      if (n.nodeType === 8) { n.remove(); return; }
+      if (n.nodeType === 1 && EXPORT_BLOCK.test(n.tagName)) { flush(n); return; }
+      run.push(n);
+    });
+    flush(null);
+  }
+
+  /* 去掉界面专用的交互部件：导出是静态文件，内容全部展开。 */
+  function tidyExport(el) {
+    el.querySelectorAll(".grp-tog, .blk-line, .blk-num").forEach(function (n) { n.remove(); });
+    el.querySelectorAll("[hidden]").forEach(function (n) { n.removeAttribute("hidden"); });
+    el.querySelectorAll("button").forEach(function (b) {
+      var d = document.createElement("div");
+      d.className = b.className;
+      while (b.firstChild) d.appendChild(b.firstChild);
+      b.replaceWith(d);
+    });
+    // 早期结果把「→ 解读」拆成了独立条目，标出来缩进显示，挂在上一条下面
+    el.querySelectorAll("li").forEach(function (li) {
+      if (!li.closest(".qlist") && /^\s*(→|->)/.test(li.textContent)) li.classList.add("li-why");
+    });
+    wrapLoose(el);
+  }
+
+  /* 目录上的条目数：按这一段的主要单位数，数不出来就不显示。 */
+  function exportCount(el) {
+    var sels = [".grp", ".concl-row", ".linkrow", "li:not(.li-why)"];
+    for (var i = 0; i < sels.length; i++) {
+      var n = el.querySelectorAll(sels[i]).length;
+      if (n) return n;
+    }
+    return 0;
+  }
+
+  function exportSections(body) {
+    return splitSections(exportSource(body), 0).map(function (s) {
+      var c = document.createElement("div");
+      s.nodes.forEach(function (n) { c.appendChild(n); });
+      tidyExport(c);
+      return { title: s.title, html: c.innerHTML.trim(), count: s.title ? exportCount(c) : 0 };
+    }).filter(function (s) { return s.html; });
+  }
+
+  /* ---------- 第二步：套报告模板 ---------- */
 
   function buildSummaryHtml(rec) {
     var name = rec.name || "聊天总结";
     var date = rec.date || "";
     var hm = rec.hm || "";
-    var count = rec.count || 0;
-    var model = rec.model || "";
+    var when = (date + " " + hm).trim();
+    var secs = exportSections(rec.body);
+    var intro = secs.length && !secs[0].title ? secs.shift() : null;
 
-    /* 先把内容渲染成统一结构，再套模板。
-       三种输入都能处理：
-         JSON  → 卡片式（引文分层，效果最好）
-         Markdown / 无标记文本 → 按语法或空行分段
-         纯文本 → 老实显示 */
-    var bodyHtml = expandAllGroups(rec.body || "");
-    var packed = collectNav(bodyHtml);
-    var navHtml = packed.nav.map(function (n) {
-      return '<a href="#' + escHtml(n.id) + '"><span>' + escHtml(n.title) +
-             "</span><b>" + n.count + "</b></a>";
-    }).join("");
+    var meta = [];
+    if (when) meta.push(when);
+    if (rec.range) meta.push("范围 " + rec.range);
+    if (rec.task) meta.push(rec.task);
+    if (rec.model) meta.push(rec.model);
+
+    var stats = "";
+    if (rec.count) stats += '<div class="stat"><b>' + escHtml(rec.count) + "</b><span>条消息</span></div>";
+    if (secs.length) stats += '<div class="stat"><b>' + secs.length + "</b><span>个板块</span></div>";
+
+    var toc = "", parts = "";
+    secs.forEach(function (s, i) {
+      var id = "s" + (i + 1);
+      var no = String(i + 1).padStart(2, "0");
+      toc += '<a href="#' + id + '" title="' + escHtml(s.title) + '">' +
+        '<span class="toc-n">' + no + '</span><span class="toc-t">' + escHtml(s.title) + "</span></a>";
+      parts += '<section class="part" id="' + id + '">' +
+        '<div class="part-hd"><span class="part-n">' + no + "</span>" +
+        '<h2 class="part-title">' + escHtml(s.title) + "</h2>" +
+        (s.count ? '<span class="part-c">' + s.count + " 条</span>" : "") + "</div>" +
+        '<div class="part-body">' + s.html + "</div></section>\n";
+    });
+    var withToc = secs.length >= 2;
 
     return '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n' +
       '<meta charset="utf-8">\n' +
       '<meta name="viewport" content="width=device-width,initial-scale=1">\n' +
       "<title>" + escHtml(name) + (date ? " · " + escHtml(date) : "") + "</title>\n" +
       "<style>" + exportCss() + "</style>\n</head>\n<body>\n" +
-      '<div class="page">\n' +
-      '<header class="cover">' +
-        '<div class="mesh"></div><div class="glow"></div><div class="glow2"></div>' +
-        '<div class="cv-in">' +
-          '<div class="cv-top">' +
-            '<span class="cv-tag"><i></i>CHAT SUMMARY</span>' +
-            (count ? '<span class="cv-count"><b>' + count + "</b>条消息</span>" : "") +
-          "</div>" +
-          '<h1 class="cv-name">' + escHtml(name) + "</h1>" +
-          '<div class="cv-rule"></div>' +
-          '<div class="cv-meta">' +
-            (date ? "<span>" + escHtml(date) + " " + escHtml(hm) + "</span>" : "") +
-            (model ? "<b>·</b><span>" + escHtml(model) + "</span>" : "") +
-          "</div>" +
-        "</div>" +
-      "</header>\n" +
-      (navHtml ? '<div class="navbar"><nav class="nav">' + navHtml + "</nav></div>\n" : "") +
-      '<main class="paper">' + packed.html +
-        '<div class="foot"><span>由 chatview 生成</span><span>' +
-        escHtml(date) + " " + escHtml(hm) + "</span></div>" +
-      "</main>\n</div>\n</body>\n</html>";
+      '<header class="mast"><div class="mast-in">' +
+        '<div class="mast-l"><div class="kicker">聊天简报</div>' +
+        "<h1>" + escHtml(name) + "</h1>" +
+        (meta.length ? '<div class="meta">' + meta.map(function (m) {
+          return "<span>" + escHtml(m) + "</span>";
+        }).join("") + "</div>" : "") + "</div>" +
+        (stats ? '<div class="stats">' + stats + "</div>" : "") +
+      "</div></header>\n" +
+      '<div class="wrap' + (withToc ? "" : " no-toc") + '">\n' +
+      (withToc ? '<aside class="toc"><div class="toc-h">目录</div><nav>' + toc + "</nav></aside>\n" : "") +
+      '<main class="doc">\n' +
+        (intro ? '<div class="intro">' + intro.html + "</div>\n" : "") +
+        parts +
+        '<footer class="ft"><span>由 chatview 生成</span><span>' + escHtml(when) + "</span></footer>\n" +
+      "</main>\n</div>\n" +
+      (withToc ? "<script>" + exportJs() + "</script>\n" : "") +
+      "</body>\n</html>";
   }
 
   /* 文件名里不能有 \ / : * ? " < > | */
