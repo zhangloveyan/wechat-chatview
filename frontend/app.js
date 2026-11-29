@@ -389,6 +389,29 @@
     }
     return st.cfg[sid];
   }
+
+  /* 群配置存在后端（config/group_config.json），st.cfg 只是本地缓存。
+     之前这份缓存从没从后端加载过，永远是 cfgOf 造的全局默认值，导致：
+       - 生成时用的是全局提示词，群里选的提示词不生效
+       - 群里的过滤开关 / 词库不生效
+       - 保存面板后 syncTaskFromCfg 读到 schedOn=false，定时任务建不起来
+     现在：打开面板、保存面板、点生成前，都用后端算好的生效值覆盖缓存。 */
+  function applyGroupCfg(sid, eff) {
+    if (!sid || !eff) return cfgOf(sid);
+    st.cfg[sid] = Object.assign(cfgOf(sid), eff, { fromServer: true });
+    return st.cfg[sid];
+  }
+
+  async function loadGroupCfg(sid) {
+    try {
+      var resp = await fetch("/api/group-config?sid=" + encodeURIComponent(sid), { cache: "no-store" });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      var d = await resp.json();
+      return applyGroupCfg(sid, d.effective);
+    } catch (e) {
+      return cfgOf(sid);   // 后端不可用：退回全局默认，不挡住生成
+    }
+  }
   /* 「过滤词」关掉时，词库框置灰 —— 否则用户以为填了就会生效。 */
   function syncWordsBox() {
     var on = $("gWords");
@@ -400,6 +423,8 @@
   /* 实际生效的词库：群配置填了用自己的，留空则用全局。
      和 effectivePrompt 的做法一致，行为可预期。 */
   function effectiveWords(cfg) {
+    // 后端给的生效值已经按「群 → 全局」算好；群里清空的词库就是空，不回落全局（与定时任务一致）
+    if (cfg && cfg.fromServer) return Array.isArray(cfg.wordList) ? cfg.wordList : [];
     if (cfg && Array.isArray(cfg.wordList) && cfg.wordList.length) return cfg.wordList;
     return gcfg().wordList || [];
   }
@@ -1507,6 +1532,7 @@
       var d = await cfgFetch("/api/group-config?sid=" + encodeURIComponent(st.current));
       gcfgState.own = d.own;
       gcfgState.effective = d.effective;
+      applyGroupCfg(st.current, d.effective);
     } catch (e) {
       toast("读配置失败：" + e.message);
       return;
@@ -1568,8 +1594,10 @@
   async function cfgSaveAll(quiet) {
     if (!st.current) return false;
     try {
-      var d = await cfgFetch("/api/group-config", Object.assign({ sid: st.current }, cfgValues()));
+      var vals = cfgValues();
+      var d = await cfgFetch("/api/group-config", Object.assign({ sid: st.current }, vals));
       gcfgState.own = d.own;
+      applyGroupCfg(st.current, vals);   // 先更新缓存，下面同步定时任务才读得到新的 schedOn
       syncTaskFromCfg(st.current);
       if (!quiet) toast("本群配置已保存");
       return true;
@@ -1593,6 +1621,7 @@
       await cfgFetch("/api/group-config/reset", { sid: st.current });
       toast("已重置为跟随全局");
       await fillCfg();
+      syncTaskFromCfg(st.current);   // 重置后定时开关回到关闭，任务也要撤掉
     } catch (e) { toast("重置失败：" + e.message); }
   }
 
@@ -1719,6 +1748,16 @@
       var box = $("pmCards");
       if (box) box.innerHTML = '<div class="empty-q">加载失败：' + esc(e.message) + "</div>";
     }
+  }
+
+  /* 生成前只刷新提示词列表，不碰设置页的编辑器草稿。
+     原来列表只在打开设置页时才加载，聊天页上 pmState.items 是空的，
+     effectivePrompt 找不到群里选的提示词，一律退回默认模板。 */
+  async function pmRefreshItems() {
+    try {
+      var d = await pmFetch("/api/prompts");
+      if (d && Array.isArray(d.items)) pmState.items = d.items;
+    } catch (e) { /* 拉不到就用已有列表 / 默认模板 */ }
   }
 
   async function pmSelect(id) {
@@ -2805,13 +2844,19 @@
     var handedOff = false;
 
     try {
+      // 先取本群生效配置（提示词 / 模型 / 过滤）和最新的提示词列表，群面板改过的设置才会用上
+      var gc = cfgOf(st.current);
+      if (snapshot) {
+        var got = await Promise.all([loadGroupCfg(st.current), pmRefreshItems()]);
+        gc = got[0];
+      }
       var built = await buildPayload();
       if (!built.items.length) { toast("过滤后没有可发送的内容"); return; }
 
       setCollapsed(false);
       renderResult("");
 
-    var txt;
+    var txt, usedModel = "本地摘要";
     if (snapshot) {
       try {
         var resp = await fetch("/api/ai/summarize", {
@@ -2819,6 +2864,7 @@
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
             session: st.current,
+            modelId: gc.modelId || "",
             prompt: buildPromptText(built.items),
             messages: built.items.map(function (m) {
               return { time: m.seq, sender: m.isSelf ? (st.self.name || "我") : m.sender, text: m.text, kind: m.kind };
@@ -2829,6 +2875,7 @@
         var data = await resp.json();
         txt = data && typeof data.text === "string" ? data.text : "";
         if (!txt) throw new Error("AI 返回为空");
+        usedModel = data.model || "未知模型";
       } catch (error) {
         txt = localFallback(built.items);
         toast("AI 接口不可用，已用本地摘要（" + error.message + "）");
@@ -2847,7 +2894,7 @@
         if (i >= plain.length) {
           clearInterval(st.genTimer);
           st.genTimer = null;
-          archiveResult(built, plain);
+          archiveResult(built, plain, usedModel);
           // 打字机跑完才算真正结束，这时再解锁
           st.generating = false;
           setGenBtnBusy(false);
@@ -2901,10 +2948,11 @@
       "待确认\n当前为本地降级结果，未调用任何模型。";
   }
 
-  function archiveResult(built, plain) {
+  function archiveResult(built, plain, usedModel) {
     var s = sessionById(st.current);
     var r = st.range[st.current];
-    var model = ($("cfModel") && $("cfModel").value) || "未配置";
+    // 记实际调用的模型（接口返回值）。原来读的 #cfModel 控件早已不存在，永远是「未配置」
+    var model = usedModel || "未知模型";
     var rec = {
       id: "r" + Date.now(),
       sid: st.current,

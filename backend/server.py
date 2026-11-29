@@ -1493,6 +1493,23 @@ def filter_messages(items: list[dict], cfg: dict) -> tuple[list[dict], dict]:
     return out, dropped
 
 
+def model_cfg(mid: str) -> dict | None:
+    """按模型 id 取调用配置；id 为空或已删除返回 None（调用方退回当前选中的模型）。
+
+    手动生成和定时任务共用：群配置里选的模型，两条路径都要按它来调。
+    """
+    if not mid:
+        return None
+    m = next((x for x in models.load_all().get("models", []) if x.get("id") == mid), None)
+    if not m:
+        return None
+    return {
+        "baseUrl": m.get("baseUrl", ""), "model": m.get("model", ""),
+        "temperature": m.get("temperature", 0.3),
+        "apiKey": m.get("apiKey", ""), "timeout": 120,
+    }
+
+
 def resolve_template(cfg: dict) -> str:
     """按生效配置里的 promptId 取提示词正文。取不到就退回内置第一个。"""
     merged = prompts_store.list_all(ai.BUILTIN_PROMPTS)
@@ -1583,16 +1600,7 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         tpl = task.get("prompt") or resolve_template(eff)
         prompt = build_prompt(name, items, tpl)
         # 用群配置指定的模型（如果和当前全局不同）
-        run_cfg = None
-        mid = eff.get("modelId")
-        if mid:
-            m = next((x for x in gmodels["models"] if x["id"] == mid), None)
-            if m:
-                run_cfg = {
-                    "baseUrl": m.get("baseUrl", ""), "model": m.get("model", ""),
-                    "temperature": m.get("temperature", 0.3),
-                    "apiKey": m.get("apiKey", ""), "timeout": 120,
-                }
+        run_cfg = model_cfg(eff.get("modelId") or "")
         if wants_json(prompt):
             got = ai.call_summary(prompt, cfg=run_cfg)
         else:
@@ -2021,8 +2029,11 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
             raise HTTPException(400, "prompt 为空")
         if len(prompt) > 400_000:
             raise HTTPException(413, "内容过长，请缩小时间范围")
+        # 群配置选了模型就用它，否则用模型库当前选中的
+        run_cfg = model_cfg(str((payload or {}).get("modelId") or ""))
         try:
-            got = ai.call_summary(prompt) if wants_json(prompt) else ai.call_model(prompt)
+            got = (ai.call_summary(prompt, cfg=run_cfg) if wants_json(prompt)
+                   else ai.call_model(prompt, cfg=run_cfg))
         except ai.AIError as exc:
             log.warn(f"[ai] 总结失败 {exc.code}: {exc.message}")
             return JSONResponse({"error": exc.code, "message": exc.message},
