@@ -952,9 +952,6 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 
 /* 提示词卡片右上角的删除按钮 + 类型标签 + 新建按钮 */
 .pm-side-h{display:flex;align-items:center;justify-content:space-between}
-.pm-new{font-size:var(--fs-2xs);color:var(--accent-ink);padding:2px 8px;
-  border:1px solid var(--accent-line);border-radius:5px;background:var(--accent-soft)}
-.pm-new:hover{background:var(--accent);color:#fff;border-color:var(--accent)}
 
 .pm-tag{font-size:var(--fs-2xs);font-weight:400;color:var(--text-3);
   border:1px solid var(--line-strong);border-radius:3px;padding:0 4px;line-height:14px}
@@ -982,10 +979,57 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .mm-temp b{font-size:var(--fs-sm);color:var(--text-2);font-weight:400;
   font-variant-numeric:tabular-nums;min-width:26px}
 
-/* 卡片上的测试结果小标 */
-.mm-test{font-size:var(--fs-2xs);font-weight:400;padding:0 5px;border-radius:3px;
-  line-height:15px;margin-left:6px}
-.mm-test.ok{color:#05864a;background:rgba(7,193,96,.12)}
-.mm-test.bad{color:#a32d2d;background:rgba(226,75,74,.12)}
-[data-theme="dark"] .mm-test.ok{color:#4bd68e}
-[data-theme="dark"] .mm-test.bad{color:#ff8a8a}
+
+/* ================= 大模型卡片 =================
+   和提示词卡片共用 .pm-card 的骨架，这里单独调：
+   名字不换行、测试状态用小圆点、删除按钮 hover 才出现。 */
+.mm-card{padding:11px 12px;gap:9px;align-items:flex-start}
+.mm-card .pm-radio{margin-top:1px}
+.mm-line1{display:flex;align-items:center;gap:6px;min-width:0}
+.mm-name{flex:1;min-width:0;font-size:var(--fs-md);font-weight:500;color:var(--text);
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;line-height:1.4}
+.pm-card.on .mm-name{color:var(--accent-ink)}
+/* 测试状态：只是个圆点，不占名字的位置，hover 看时间 */
+.mm-test{flex:0 0 auto;width:15px;height:15px;border-radius:50%;
+  display:inline-flex;align-items:center;justify-content:center;
+  font-size:9px;line-height:1;font-weight:600}
+.mm-test.ok{color:#05864a;background:rgba(7,193,96,.14)}
+.mm-test.bad{color:#a32d2d;background:rgba(226,75,74,.14)}
+[data-theme="dark"] .mm-test.ok{color:#4bd68e;background:rgba(10,193,106,.2)}
+[data-theme="dark"] .mm-test.bad{color:#ff8a8a;background:rgba(226,75,74,.2)}
+.mm-host{font-size:var(--fs-2xs);color:var(--text-2);line-height:1.45;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}
+.mm-meta{font-size:var(--fs-2xs);color:var(--text-3);line-height:1.45;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px}
+.mm-dot{margin:0 4px;opacity:.5}
+/* 删除按钮：hover 才出现，避免每张卡片都有个 × */
+.mm-card .pm-del{opacity:0;right:8px;top:8px}
+.mm-card:hover .pm-del{opacity:1}
+
+/* 新增输入行：输入框独占一行，两个按钮放下面右对齐。
+   挤成一行时输入框太窄，打字看不全。 */
+.mm-newbox{display:flex;flex-wrap:wrap;gap:6px;align-items:center;
+  margin-bottom:8px;padding:9px 10px;border-radius:8px;
+  border:1px solid var(--accent-line);background:var(--accent-soft)}
+.mm-newbox .inp{flex:1 1 100%;min-width:0;height:30px;font-size:var(--fs-sm);
+  background:var(--card);border-color:var(--accent-line)}
+.mm-newbox .inp:focus{box-shadow:0 0 0 3px rgba(7,193,96,.14)}
+.mm-newok{flex:0 0 auto;height:26px;padding:0 14px;border-radius:6px;
+  background:var(--accent);color:#fff;font-size:var(--fs-xs);font-weight:500;
+  margin-left:auto}
+.mm-newok:hover{background:var(--accent-ink)}
+.mm-newx{flex:0 0 auto;height:26px;padding:0 10px;border-radius:6px;
+  color:var(--text-2);font-size:var(--fs-xs);background:var(--card);
+  border:1px solid var(--line)}
+.mm-newx:hover{background:var(--chip)}
+
+/* 「+ 新增」按钮：描边款，不用实心绿 ——
+   实心绿会和卡片里的"使用中"选中态撞色，分不清哪个是按钮哪个是状态。 */
+.pm-new{display:inline-flex;align-items:center;gap:4px;
+  height:23px;padding:0 8px;border-radius:6px;
+  font-size:var(--fs-2xs);color:var(--text-2);
+  border:1px solid var(--line-strong);background:var(--card);
+  transition:border-color .12s,color .12s,background .12s}
+.pm-new:hover{border-color:var(--accent-line);color:var(--accent-ink);background:var(--accent-soft)}
+.pm-new svg{opacity:.7}
+.pm-new:hover svg{opacity:1}

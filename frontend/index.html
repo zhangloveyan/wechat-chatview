@@ -415,7 +415,17 @@
                   <div class="pm-side">
                     <div class="pm-side-h">
                       <span>模型</span>
-                      <button class="pm-new" id="mmNew" type="button">+ 新增</button>
+                      <button class="pm-new" id="mmNew" type="button">
+                        <svg viewBox="0 0 24 24" width="11" height="11" fill="none"
+                             stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+                        新增
+                      </button>
+                    </div>
+                    <!-- 新增输入行：不用 prompt 弹窗，就地输入名字，回车即建 -->
+                    <div class="mm-newbox" id="mmNewBox" hidden>
+                      <input class="inp" id="mmNewName" placeholder="新模型的名字" maxlength="30">
+                      <button class="mm-newok" id="mmNewOk" type="button">建</button>
+                      <button class="mm-newx" id="mmNewCancel" type="button">取消</button>
                     </div>
                     <div class="pm-cards" id="mmCards"></div>
                   </div>

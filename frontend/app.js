@@ -1631,18 +1631,22 @@
       var badge = "";
       if (m.lastTest) {
         badge = m.lastTest.ok
-          ? '<span class="mm-test ok">✓ ' + m.lastTest.ms + "ms</span>"
-          : '<span class="mm-test bad">✕ 失败</span>';
+          ? '<span class="mm-test ok" title="' + esc(m.lastTest.at) + '">✓</span>'
+          : '<span class="mm-test bad" title="' + esc(m.lastTest.at) + '">✕</span>';
       }
-      return '<div class="pm-card" data-mid="' + esc(m.id) + '">' +
+      /* 布局：圆点 | 内容（三行）| 删除
+         测试状态从标题行挪走 —— 塞在标题旁边会把名字挤到换行。 */
+      return '<div class="pm-card mm-card" data-mid="' + esc(m.id) + '">' +
         '<span class="pm-radio"><i></i></span>' +
         '<div class="pm-body">' +
-          '<div class="pm-card-t">' + esc(m.name) + badge + "</div>" +
-          '<div class="pm-card-d">' + esc(host || "未填地址") + "</div>" +
-          '<div class="pm-card-p">' + esc(m.model || "未填模型名") +
-            " · 温度 " + m.temperature + "</div>" +
+          '<div class="mm-line1"><span class="mm-name">' + esc(m.name) + "</span>" + badge + "</div>" +
+          '<div class="mm-host">' + esc(host || "未填地址") + "</div>" +
+          '<div class="mm-meta">' + esc(m.model || "未填模型名") +
+            '<span class="mm-dot">·</span>温度 ' + m.temperature + "</div>" +
         "</div>" +
-        '<button class="pm-del" data-md="' + esc(m.id) + '" title="删除">×</button>' +
+        '<button class="pm-del" data-md="' + esc(m.id) + '" title="删除">' +
+          '<svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2">' +
+          '<path d="M18 6L6 18M6 6l12 12"/></svg></button>' +
         "</div>";
     }).join("");
   }
@@ -1721,15 +1725,32 @@
     } catch (e) { toast("保存失败：" + e.message); }
   }
 
-  async function mmNew() {
-    var name = prompt("新模型的名字（例如：便宜中转 / 本地 Ollama）");
-    if (name === null) return;
+  /* 展开内嵌输入行，不用浏览器 prompt 弹窗（那个太丑，也挡不住误触） */
+  function mmShowNew() {
+    var box = $("mmNewBox");
+    var input = $("mmNewName");
+    if (!box || !input) return;
+    box.hidden = false;
+    input.value = "";
+    input.focus();
+  }
+
+  function mmHideNew() {
+    var box = $("mmNewBox");
+    if (box) box.hidden = true;
+  }
+
+  async function mmCreate() {
+    var input = $("mmNewName");
+    var name = (input ? input.value : "").trim();
+    if (!name) { if (input) input.focus(); return; }
     try {
       // 新建空模型，然后自动切过去 —— 建了就想用
-      var d = await mmFetch("/api/models/create", { name: name.trim() || "新模型" });
+      var d = await mmFetch("/api/models/create", { name: name });
       var created = d.models[d.models.length - 1];
       mmApply(await mmFetch("/api/models/select", { id: created.id }));
-      toast("已新增，填好地址和密钥后点保存");
+      mmHideNew();
+      toast("已新增「" + name + "」，填好地址和密钥后点保存");
       $("mmBase").focus();
     } catch (e) { toast("新增失败：" + e.message); }
   }
@@ -1770,7 +1791,16 @@
         if (card) mmSelect(card.dataset.mid);
       });
     }
-    var np = $("mmNew"); if (np) np.addEventListener("click", mmNew);
+    var np = $("mmNew"); if (np) np.addEventListener("click", mmShowNew);
+    var nok = $("mmNewOk"); if (nok) nok.addEventListener("click", mmCreate);
+    var nx = $("mmNewCancel"); if (nx) nx.addEventListener("click", mmHideNew);
+    var ninput = $("mmNewName");
+    if (ninput) {
+      ninput.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); mmCreate(); }
+        if (e.key === "Escape") mmHideNew();
+      });
+    }
     var sp = $("mmSave"); if (sp) sp.addEventListener("click", mmSave);
     var tp = $("mmTest"); if (tp) tp.addEventListener("click", mmTest);
     var t = $("mmTemp");
