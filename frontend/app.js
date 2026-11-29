@@ -870,15 +870,10 @@
     var total = st.total[st.current];
     if (typeof total !== "number" || !isFinite(total)) total = list.length;
 
-    /* 不显示 token 数了。
-       原来按「当前已加载的 30 条里选中的那些」粗估，导致滚动时数字一直往上涨 ——
-       因为每加载一页，就会多暴露一部分"已选中但之前没加载"的消息。
-       那个数字既不准又会跳，比不显示更让人困惑。
-       要显示就得调 /api/messages/byids 拿全量重算，为一串估算值多打一次接口不划算。 */
+    /* 只显示总数。已选条数由左边那个大数字负责，不再重复。
+       原来这里还拼了个「已选 N 条」，和左边的「N 条已选」说的是同一件事。 */
     $("selCount").textContent = sel.size;
-    var sub = "共 " + total.toLocaleString("zh-CN") + " 条";
-    if (sel.size) sub += " · 已选 " + sel.size + " 条";
-    $("statSub").textContent = sub;
+    $("statSub").textContent = "共 " + total.toLocaleString("zh-CN") + " 条";
     $("genBtn").disabled = sel.size === 0;
     $("genBtn").textContent = sel.size === 0 ? "请先选择消息" : "生成总结 · " + sel.size + " 条";
   }

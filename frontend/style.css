@@ -278,9 +278,15 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .tbtn.placeholder{border-style:dashed}
 
 .stat-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
-.stat-row .sr-l{display:flex;align-items:baseline}
-.stat-row .sr-l b{font-size:var(--fs-2xl);font-weight:600;color:var(--accent-ink)}
-.stat-row .sr-l span{font-size:var(--fs-sm);color:var(--text-3);margin-left:3px}
+.stat-row .sr-l{display:flex;align-items:baseline;gap:3px;min-width:0}
+.stat-row .sr-l b{font-size:var(--fs-2xl);font-weight:600;color:var(--accent-ink);
+  line-height:1.1;font-variant-numeric:tabular-nums}
+.stat-row .sr-l .sr-unit{font-size:var(--fs-sm);color:var(--text-3)}
+/* 总条数跟在后面，用更淡的字色 + 一个分隔点，和「条已选」区分主次 */
+.stat-row .sr-l .sr-total{font-size:var(--fs-xs);color:var(--text-3);
+  opacity:.75;margin-left:8px;white-space:nowrap}
+.stat-row .sr-l .sr-total::before{content:"·";margin-right:8px;opacity:.6}
+/* 旧的独立一行已合并进上面，保留这条规则兼容别处用法 */
 .stat-sub{font-size:var(--fs-xs);color:var(--text-3);line-height:1.4;margin-top:2px}
 
 .qa-row{display:flex;gap:5px;flex:0 0 auto}
