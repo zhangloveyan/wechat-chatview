@@ -160,30 +160,41 @@
           <div class="cfg-head">
             <button class="cfg-back" id="cfgBack">‹ 返回</button>
             <div class="cfg-title" id="cfgTitle">本群配置</div>
+            <button class="cfg-reset" id="cfgReset">重置</button>
             <button class="cfg-save" id="cfgSave">保存</button>
           </div>
 
+          <!-- 过滤条件：改任一项即整组固化 -->
           <div class="cfg-sec">
-            <h5>过滤条件<span class="hint">生成时生效，聊天区仍全部展示</span></h5>
-            <div class="switches">
-              <label class="sw"><input type="checkbox" class="cfg-sw" data-k="sys" checked><i></i><span>系统消息</span></label>
-              <label class="sw"><input type="checkbox" class="cfg-sw" data-k="noise" checked><i></i><span>广告划水</span></label>
-              <label class="sw"><input type="checkbox" class="cfg-sw" data-k="words" checked><i></i><span>过滤词</span></label>
+            <h5>过滤条件</h5>
+            <div class="cfg-sw-grid">
+              <label class="sw"><input type="checkbox" class="cfg-sw" data-k="sys"><i></i><span>系统消息</span></label>
+              <label class="sw"><input type="checkbox" class="cfg-sw" data-k="noise"><i></i><span>广告划水</span></label>
+              <label class="sw"><input type="checkbox" class="cfg-sw" data-k="words"><i></i><span>过滤词</span></label>
               <label class="sw"><input type="checkbox" class="cfg-sw" data-k="non"><i></i><span>排除非文本</span></label>
             </div>
-            <textarea class="ta" id="cfgWords" spellcheck="false" style="min-height:48px"></textarea>
+            <textarea class="ta" id="cfgWords" spellcheck="false" style="min-height:54px"></textarea>
             <div class="ta-hint">空格或换行分隔</div>
           </div>
 
-          <div class="cfg-sec">
-            <h5>提示词<button class="preset-btn" data-preset-for="cfgPrompt">示例</button><span class="hint">留空则用全局默认</span></h5>
-            <textarea class="ta" id="cfgPrompt" spellcheck="false"></textarea>
-            <div class="ta-hint">变量：<code>{name}</code> <code>{date}</code> <code>{count}</code></div>
+          <!-- 提示词：标题与下拉同一行 -->
+          <div class="cfg-sec cfg-inline">
+            <h5>提示词</h5>
+            <select class="inp cfg-sel" id="cfgPromptSel"></select>
           </div>
 
+          <!-- 模型：同 -->
+          <div class="cfg-sec cfg-inline">
+            <h5>模型</h5>
+            <select class="inp cfg-sel" id="cfgModelSel"></select>
+          </div>
+
+          <!-- 定时：开关每群独立 -->
           <div class="cfg-sec">
-            <h5>定时整理<span class="hint">到点自动生成并归档</span></h5>
-            <label class="sw sm" style="margin-bottom:2px"><input type="checkbox" id="cfgSchedOn"><i></i><span>每天自动整理</span></label>
+            <div class="cfg-sched-head">
+              <h5>定时整理</h5>
+              <label class="sw sm"><input type="checkbox" id="cfgSchedOn"><i></i><span>每天自动整理</span></label>
+            </div>
             <div class="sched-row">
               <input class="inp time" id="cfgSchedTime" value="23:30">
               <select class="inp" id="cfgSchedRange">
@@ -194,6 +205,9 @@
             </div>
             <div class="ta-hint" id="cfgSchedLast">上次运行：暂无记录</div>
           </div>
+
+          <div class="cfg-note" id="cfgNote">改了就是本群的设置，之后改全局不影响这里。</div>
+        </div>
         </div>
       </aside>
     </section>

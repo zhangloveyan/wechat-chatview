@@ -37,6 +37,8 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import ai
+import globalcfg
+import groupcfg
 import models
 import prompts as prompts_store
 import store
@@ -1449,6 +1451,58 @@ def wants_json(prompt: str) -> bool:
     return ("json" in low) or ("字段说明" in head) or ("字符串数组" in head)
 
 
+def filter_messages(items: list[dict], cfg: dict) -> tuple[list[dict], dict]:
+    """按生效配置过滤消息。和前端 buildPayload() 保持同一套规则。
+
+    两边必须一致：否则用户在界面上看到"已过滤 30 条"，
+    定时任务却按另一套规则算，结果对不上。
+    """
+    import re
+    dropped = {"sys": 0, "noise": 0, "words": 0, "non": 0}
+    out = []
+    non_kinds = ("image", "voice", "video", "file", "sticker", "emoticon")
+    noise_re = None
+    if cfg.get("noise"):
+        pat = cfg.get("noisePattern") or "^(收到|好的|好|嗯+|哦+|在吗|ok|okay|1)$"
+        try:
+            noise_re = re.compile(pat, re.I)
+        except re.error:
+            noise_re = None
+    words = [w for w in (cfg.get("wordList") or []) if w]
+
+    for m in items:
+        kind = m.get("kind") or "text"
+        text = (m.get("text") or "").strip()
+        if cfg.get("sys") and kind == "system":
+            dropped["sys"] += 1
+            continue
+        if cfg.get("non") and kind in non_kinds:
+            dropped["non"] += 1
+            continue
+        if kind == "system":
+            out.append(m)
+            continue
+        if noise_re and noise_re.match(text):
+            dropped["noise"] += 1
+            continue
+        if cfg.get("words") and words:
+            if any(w in (m.get("text") or "") for w in words):
+                dropped["words"] += 1
+                continue
+        out.append(m)
+    return out, dropped
+
+
+def resolve_template(cfg: dict) -> str:
+    """按生效配置里的 promptId 取提示词正文。取不到就退回内置第一个。"""
+    merged = prompts_store.list_all(ai.BUILTIN_PROMPTS)
+    pid = cfg.get("promptId") or merged.get("selected") or ""
+    for it in merged["items"]:
+        if it["id"] == pid:
+            return it["text"]
+    return ai.PROMPT_FILTER
+
+
 def build_prompt(session_name: str, items: list[dict], template: str) -> str:
     """和前端 buildPromptText() 保持同一种格式，这样两边的总结风格一致。
 
@@ -1510,8 +1564,39 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         items = viewer.range_messages(sid, start, end)
         if not items:
             return True, "时间窗内没有消息，跳过"
-        prompt = build_prompt(name, items, task.get("prompt") or "")
-        got = ai.call_summary(prompt) if wants_json(prompt) else ai.call_model(prompt)
+
+        # 按「群配置 → 全局」取生效设置。
+        # 任务自己带了 prompt 就用任务的（手动建任务时的快照），
+        # 否则用群里选的那套提示词。
+        gcfg = globalcfg.load()
+        gmodels = models.load_all()
+        eff = groupcfg.effective(
+            sid, gcfg,
+            gcfg.get("promptId") or prompts_store.list_all(ai.BUILTIN_PROMPTS).get("selected", ""),
+            gcfg.get("modelId") or gmodels.get("selected", ""),
+        )
+        # 过滤：和前端 buildPayload 同一套规则
+        items, dropped = filter_messages(items, eff)
+        if not items:
+            return True, f"过滤后没有剩余消息（丢掉 {sum(dropped.values())} 条），跳过"
+
+        tpl = task.get("prompt") or resolve_template(eff)
+        prompt = build_prompt(name, items, tpl)
+        # 用群配置指定的模型（如果和当前全局不同）
+        run_cfg = None
+        mid = eff.get("modelId")
+        if mid:
+            m = next((x for x in gmodels["models"] if x["id"] == mid), None)
+            if m:
+                run_cfg = {
+                    "baseUrl": m.get("baseUrl", ""), "model": m.get("model", ""),
+                    "temperature": m.get("temperature", 0.3),
+                    "apiKey": m.get("apiKey", ""), "timeout": 120,
+                }
+        if wants_json(prompt):
+            got = ai.call_summary(prompt, cfg=run_cfg)
+        else:
+            got = ai.call_model(prompt, cfg=run_cfg)
         rec = {
             "id": f"r{int(time.time() * 1000)}",
             "sid": sid, "name": name,
@@ -1724,6 +1809,59 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
     def ai_config_get():
         # 只回 hasKey，绝不回明文密钥
         return JSONResponse(ai.public_config(), headers=PRIVATE_HEADERS)
+
+    # ---------- 全局配置 ----------
+    @app.get("/api/global-config")
+    def global_cfg_get():
+        return JSONResponse(globalcfg.load(), headers=PRIVATE_HEADERS)
+
+    @app.post("/api/global-config")
+    def global_cfg_save(payload: dict):
+        try:
+            return JSONResponse(globalcfg.save(payload or {}), headers=PRIVATE_HEADERS)
+        except OSError as exc:
+            raise HTTPException(500, f"写入失败：{exc}") from None
+
+    # ---------- 群配置 ----------
+    @app.get("/api/group-config")
+    def group_cfg_get(sid: str = ""):
+        """某个群的实际生效配置。
+
+        返回 own（本群自己存了什么，null=跟随全局）+ effective（算好的生效值）。
+        前端打开面板时用 effective 填控件，用户不动就是跟随、动了就固化。
+        """
+        if not sid:
+            raise HTTPException(400, "缺少 sid")
+        g = globalcfg.load()
+        merged = prompts_store.list_all(ai.BUILTIN_PROMPTS)
+        data = models.load_all()
+        eff = groupcfg.effective(sid, g,
+                                 g.get("promptId") or merged.get("selected", ""),
+                                 g.get("modelId") or data.get("selected", ""))
+        return JSONResponse({
+            "sid": sid,
+            "own": groupcfg.get(sid),      # null = 未固化
+            "effective": eff,
+        }, headers=PRIVATE_HEADERS)
+
+    @app.post("/api/group-config")
+    def group_cfg_save(payload: dict):
+        sid = (payload or {}).get("sid")
+        if not isinstance(sid, str) or not sid:
+            raise HTTPException(400, "缺少 sid")
+        try:
+            saved = groupcfg.save(sid, payload or {})
+            return JSONResponse({"sid": sid, "own": saved}, headers=PRIVATE_HEADERS)
+        except OSError as exc:
+            raise HTTPException(500, f"写入失败：{exc}") from None
+
+    @app.post("/api/group-config/reset")
+    def group_cfg_reset(payload: dict):
+        sid = (payload or {}).get("sid")
+        if not isinstance(sid, str) or not sid:
+            raise HTTPException(400, "缺少 sid")
+        ok = groupcfg.reset(sid)
+        return JSONResponse({"sid": sid, "reset": ok}, headers=PRIVATE_HEADERS)
 
     # ---------- 模型库 ----------
     @app.get("/api/models")

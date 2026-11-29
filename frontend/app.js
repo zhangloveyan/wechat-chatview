@@ -316,14 +316,30 @@
       schedRange: src.schedRange || "当天 00:00 至今",
       schedRangeOptions: Array.isArray(src.schedRangeOptions)
         ? src.schedRangeOptions.slice() : UI_FALLBACK.schedRangeOptions.slice(),
-      prompt: st.uiPrompt || UI_FALLBACK.prompt,
+      /* 提示词和模型改成存 id：
+         原来 prompt 存的是整段正文，那样改模板就得改全局配置，
+         现在只记"用哪一个"，正文归提示词库管。 */
+      promptId: src.promptId || "filter",
+      modelId: src.modelId || "",
     };
   }
   /* 全局配置落 localStorage。
      之前只存内存，刷新页面就回到后端默认值 —— 用户改的词库、定时时间、
      提示词全都白改。这里补上持久化。 */
+  /* 全局配置存后端（config/global_config.json）。
+     为什么搬后端：定时任务在服务端跑，它要读用户设的过滤条件和提示词，
+     原来只存 localStorage，后端根本拿不到。
+     localStorage 保留一份缓存，后端不可用时兜底。 */
+  var gcfgSaveTimer = null;
   function persistGcfg() {
     try { LS.set("chatview.gcfg", JSON.stringify(st.gcfg || {})); } catch (e) {}
+    clearTimeout(gcfgSaveTimer);
+    gcfgSaveTimer = setTimeout(function () {
+      fetch("/api/global-config", {
+        method: "POST", headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(st.gcfg || {}),
+      }).catch(function () {});
+    }, 300);
   }
 
   function loadGcfg() {
@@ -337,8 +353,22 @@
 
   function gcfg() {
     if (!st.gcfg) {
-      var saved = loadGcfg();
-      st.gcfg = saved ? Object.assign(defaultGlobalCfg(), saved) : defaultGlobalCfg();
+      // 同步兜底：先给默认值，真正加载在 loadGlobalCfg() 里异步覆盖
+      st.gcfg = defaultGlobalCfg();
+    }
+    return st.gcfg;
+  }
+
+  /* 启动时从后端拉全局配置。拉不到就用默认值（不读 localStorage 旧数据，
+     因为结构变了 —— prompt 变成 promptId，旧的字段对不上）。 */
+  async function loadGlobalCfg() {
+    try {
+      var resp = await fetch("/api/global-config", { cache: "no-store" });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      var d = await resp.json();
+      st.gcfg = Object.assign(defaultGlobalCfg(), d || {});
+    } catch (e) {
+      st.gcfg = defaultGlobalCfg();
     }
     return st.gcfg;
   }
@@ -374,9 +404,16 @@
     return gcfg().wordList || [];
   }
 
+  /* 某个群实际生效的提示词正文。
+     先看群配置选的 promptId，没有就用全局的，再没有就用第一个内置模板。 */
   function effectivePrompt(sid) {
-    var c = cfgOf(sid);
-    return (c.prompt && c.prompt.trim()) ? c.prompt : gcfg().prompt;
+    var pid = "";
+    var own = st.cfg[sid];
+    if (own && own.promptId) pid = own.promptId;
+    if (!pid) pid = (st.gcfg && st.gcfg.promptId) || "";
+    var hit = pmState.items.find(function (x) { return x.id === pid; });
+    if (!hit && pmState.items.length) hit = pmState.items[0];
+    return hit ? hit.text : (st.uiPrompt || UI_FALLBACK.prompt || "");
   }
 
   /* ================= 会话列表 ================= */
@@ -1441,20 +1478,123 @@
   }
 
   /* ================= 配置页 ================= */
-  function fillCfg() {
+  /* ================= 群配置 =================
+     语义：打开面板显示「实际生效值」（群配置有就用群的，没有就全局）。
+     动了任何一项 → 整组固化成这个群的快照 → 之后改全局不影响它。
+     用户不需要知道值从哪来，所以界面上不做任何「已自定义」提示。 */
+  var gcfgState = { own: null, effective: null };
+
+  async function cfgFetch(path, body) {
+    var opt = body === undefined ? { cache: "no-store" } : {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    };
+    var resp = await fetch(path, opt);
+    if (!resp.ok) {
+      var msg = "HTTP " + resp.status;
+      try { var d = await resp.json(); msg = d.detail || d.message || msg; } catch (e) {}
+      throw new Error(msg);
+    }
+    return resp.json();
+  }
+
+  /* 打开面板：拉生效值 + 填控件 */
+  async function fillCfg() {
     if (!st.current) return;
     var s = sessionById(st.current);
-    var cfg = cfgOf(st.current);
     $("cfgTitle").textContent = s ? s.name : "本群配置";
-    Array.prototype.forEach.call(document.querySelectorAll(".cfg-sw"), function (el) { el.checked = !!cfg[el.dataset.k]; });
-    $("cfgWords").value = cfg.wordList.join(" ");
-    $("cfgWords").placeholder = "留空跟随全局：" + (gcfg().wordList || []).join(" ");
-    $("cfgPrompt").value = cfg.prompt || "";
-    $("cfgPrompt").placeholder = gcfg().prompt;
-    $("cfgSchedOn").checked = !!cfg.schedOn;
-    $("cfgSchedTime").value = cfg.schedTime;
-    $("cfgSchedRange").value = cfg.schedRange;
-    $("cfgSchedLast").textContent = cfg.last ? "上次运行：" + cfg.last : "上次运行：暂无记录";
+    try {
+      var d = await cfgFetch("/api/group-config?sid=" + encodeURIComponent(st.current));
+      gcfgState.own = d.own;
+      gcfgState.effective = d.effective;
+    } catch (e) {
+      toast("读配置失败：" + e.message);
+      return;
+    }
+    var eff = gcfgState.effective;
+    Array.prototype.forEach.call(document.querySelectorAll(".cfg-sw"), function (el) {
+      el.checked = !!eff[el.dataset.k];
+    });
+    $("cfgWords").value = (eff.wordList || []).join(" ");
+    $("cfgSchedOn").checked = !!eff.schedOn;
+    $("cfgSchedTime").value = eff.schedTime || "23:30";
+    $("cfgSchedRange").value = eff.schedRange || "当天 00:00 至今";
+    var last = (gcfgState.own && gcfgState.own.last) || "";
+    $("cfgSchedLast").textContent = last ? "上次运行：" + last : "上次运行：暂无记录";
+    cfgFillSelects(eff);
+  }
+
+  /* 提示词/模型下拉，用全局那两份列表填充 */
+  async function cfgFillSelects(eff) {
+    var ps = $("cfgPromptSel"), ms = $("cfgModelSel");
+    if (ps) {
+      try {
+        var pd = await pmFetch("/api/prompts");
+        ps.innerHTML = (pd.items || []).map(function (it) {
+          var on = it.id === eff.promptId ? " selected" : "";
+          return '<option value="' + esc(it.id) + '"' + on + ">" + esc(it.label) + "</option>";
+        }).join("");
+        if (!ps.options.length) ps.innerHTML = '<option value="">（无可用提示词）</option>';
+      } catch (e) { ps.innerHTML = '<option value="">加载失败</option>'; }
+    }
+    if (ms) {
+      try {
+        var md = await mmFetch("/api/models");
+        ms.innerHTML = (md.models || []).map(function (m) {
+          var on = m.id === eff.modelId ? " selected" : "";
+          return '<option value="' + esc(m.id) + '"' + on + ">" + esc(m.name) + "</option>";
+        }).join("");
+        if (!ms.options.length) ms.innerHTML = '<option value="">（无可用模型）</option>';
+      } catch (e) { ms.innerHTML = '<option value="">加载失败</option>'; }
+    }
+  }
+
+  /* 收集面板上的值 */
+  function cfgValues() {
+    var v = {
+      schedOn: $("cfgSchedOn").checked,
+      schedTime: $("cfgSchedTime").value,
+      schedRange: $("cfgSchedRange").value,
+      promptId: $("cfgPromptSel") ? $("cfgPromptSel").value : "",
+      modelId: $("cfgModelSel") ? $("cfgModelSel").value : "",
+      wordList: $("cfgWords").value.split(/[\s,，\n]+/).filter(Boolean),
+    };
+    Array.prototype.forEach.call(document.querySelectorAll(".cfg-sw"), function (el) {
+      v[el.dataset.k] = el.checked;
+    });
+    return v;
+  }
+
+  async function cfgSaveAll(quiet) {
+    if (!st.current) return false;
+    try {
+      var d = await cfgFetch("/api/group-config", Object.assign({ sid: st.current }, cfgValues()));
+      gcfgState.own = d.own;
+      syncTaskFromCfg(st.current);
+      if (!quiet) toast("本群配置已保存");
+      return true;
+    } catch (e) {
+      toast("保存失败：" + e.message);
+      return false;
+    }
+  }
+
+  /* 重置：清掉本群所有配置，回到跟随全局 */
+  async function cfgResetAll() {
+    if (!st.current) return;
+    var ok = await dlgConfirm({
+      title: "重置这个群的设置",
+      body: "所有设置会变回跟随全局，你自己调过的会丢掉。",
+      okText: "重置",
+      danger: true,
+    });
+    if (!ok) return;
+    try {
+      await cfgFetch("/api/group-config/reset", { sid: st.current });
+      toast("已重置为跟随全局");
+      await fillCfg();
+    } catch (e) { toast("重置失败：" + e.message); }
   }
 
   /* ===== 提示词页：模板卡片与状态同步（外层层级，供 fillGlobalCfg 调用） ===== */
@@ -2743,19 +2883,33 @@
       switchTab("cfg");
     });
     $("cfgBack").addEventListener("click", function () { switchTab("pick"); });
-    $("cfgSave").addEventListener("click", function () {
+    $("cfgSave").addEventListener("click", async function () {
       if (!st.current) return;
-      var cfg = cfgOf(st.current);
-      Array.prototype.forEach.call(document.querySelectorAll(".cfg-sw"), function (el) { cfg[el.dataset.k] = el.checked; });
-      cfg.wordList = $("cfgWords").value.split(/[\s,，\n]+/).filter(Boolean);
-      cfg.prompt = $("cfgPrompt").value;
-      cfg.schedOn = $("cfgSchedOn").checked;
-      cfg.schedTime = $("cfgSchedTime").value;
-      cfg.schedRange = $("cfgSchedRange").value;
-      syncTaskFromCfg(st.current);
-      toast("本群配置已保存");
-      switchTab("pick");
+      if (await cfgSaveAll(false)) switchTab("pick");
     });
+    var cr = $("cfgReset");
+    if (cr) cr.addEventListener("click", cfgResetAll);
+
+    /* 改动即固化：动任何一项立刻写成群的快照，不依赖用户点保存。
+       这样"打开看到的就是生效值，改了就是改了"这个承诺才成立 ——
+       否则用户改完没点保存就走了，下次打开又变回全局的值。 */
+    function cfgAutoSave() {
+      if (!st.current) return;
+      cfgSaveAll(true);   // quiet：不弹 toast，避免每次切开关都提示
+    }
+    document.querySelectorAll(".cfg-sw").forEach(function (el) {
+      el.addEventListener("change", cfgAutoSave);
+    });
+    var cw = $("cfgWords");
+    if (cw) cw.addEventListener("change", cfgAutoSave);
+    var cs = $("cfgPromptSel");
+    if (cs) cs.addEventListener("change", cfgAutoSave);
+    var cm = $("cfgModelSel");
+    if (cm) cm.addEventListener("change", cfgAutoSave);
+    var cst = $("cfgSchedTime");
+    if (cst) cst.addEventListener("change", cfgAutoSave);
+    var csr = $("cfgSchedRange");
+    if (csr) csr.addEventListener("change", cfgAutoSave);
 
     $("calBtn").addEventListener("click", function (e) {
       e.stopPropagation();
@@ -3151,7 +3305,9 @@
       last: cfg.last || "",
       names: [s.name],
       sids: [sid],
-      prompt: cfg.prompt || ""
+      // 不再把提示词正文塞进任务：后端按「群配置 → 全局」取 promptId 对应的正文，
+      // 这样用户改了提示词，已有的定时任务也跟着生效。
+      prompt: ""
     };
     if (idx >= 0) st.tasks[idx] = task; else st.tasks.push(task);
     pushTasks();
@@ -3292,9 +3448,13 @@
     }).catch(function () {}).then(function () {
       return loadPersisted();
     }).then(function () {
+      return loadGlobalCfg();
+    }).then(function () {
       mmLoad();
       return loadSessions();
     }).catch(function () {
+      return loadGlobalCfg();
+    }).then(function () {
       mmLoad();
       return loadSessions();
     }).then(function () {
