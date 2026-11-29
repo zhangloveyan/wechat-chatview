@@ -1165,6 +1165,9 @@
     uiDefaults: function () { return st.uiDefaults; },
     dlgConfirm: function (o) { return dlgConfirm(o); },
     buildSummaryHtml: function (r) { return buildSummaryHtml(r); },
+    normBody: function (t) { return normBody(t); },
+    mdRender: function (t) { return mdRender(t); },
+    mdParse: function (t) { return mdParse(t); },
     exportSummary: function () { return exportSummary(); },
     dlgPrompt: function (o) { return dlgPrompt(o); },
   };
@@ -2401,55 +2404,296 @@
     "</div>";
   }
 
+  /* ================= 通用 Markdown 渲染 =================
+     为什么需要它：原来的 normBody 只认 26 个硬编码标题，自定义提示词
+     产出「我今天要关注什么」「老板在等什么」这类标题时整段塌成纯文本，
+     ## ** - > 这些标记原样露出来。
+
+     现在的做法：按 Markdown 语法解析，不预设标题内容。
+     标题是什么就渲染什么，模板只提供样式容器 —— 内容随便填。
+
+     支持的语法：
+       ## / ### 标题    → 区块
+       1. 有序列表      → 带编号的条目
+       - 无序列表       → 带圆点的条目
+       **粗体**         → 强调
+       > 引用           → 引用块
+       ---             → 分隔线
+       普通段落         → 正文
+  */
+
+  /* 把一个标题文本映射到配色类。认不出来就用中性灰 —— 不乱猜。 */
+  function mdTone(title) {
+    var t = String(title || "");
+    if (/事实|数据|数字|报价|金额|价格|节点/.test(t)) return "k-amber";
+    if (/避坑|风险|存疑|待确认|问题|卡住|坑/.test(t)) return "k-red";
+    if (/技巧|方法|链接|经验|诀窍|工具/.test(t)) return "k-blue";
+    if (/尝试|行动|待办|待回|该做|承诺|后续|跟进|决定|要做/.test(t)) return "k-green";
+    return "k-gray";
+  }
+
+  /* 行内语法：粗体、行内代码、链接 */
+  function mdInline(s) {
+    var t = esc(String(s || ""));
+    // 先处理链接，避免 URL 里的 ** 被误判
+    t = t.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g,
+      '<a href="$2" target="_blank" rel="noreferrer">$1</a>');
+    t = t.replace(/\*\*([^*]+)\*\*/g, "<strong>$1</strong>");
+    t = t.replace(/`([^`]+)`/g, "<code>$1</code>");
+    // 单个 *斜体*：只在没被粗体吃掉时处理
+    t = t.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+    return t;
+  }
+
+  /* 把 Markdown 文本切成「块」。
+     每块：{type:'h'|'ol'|'ul'|'p'|'quote'|'hr', ...}
+     不猜语义，只按语法分类。 */
+  function mdParse(src) {
+    var lines = String(src || "").replace(/\r\n/g, "\n").split("\n");
+    var blocks = [], cur = null;
+
+    function flush() {
+      if (cur) { blocks.push(cur); cur = null; }
+    }
+
+    for (var i = 0; i < lines.length; i++) {
+      var raw = lines[i];
+      var t = raw.trim();
+
+      if (!t) { flush(); continue; }
+
+      // 分隔线
+      if (/^(-{3,}|\*{3,}|_{3,})$/.test(t)) {
+        flush();
+        blocks.push({ type: "hr" });
+        continue;
+      }
+
+      // 标题：# ~ ####
+      var h = t.match(/^(#{1,4})\s+(.+)$/);
+      if (h) {
+        flush();
+        blocks.push({ type: "h", level: h[1].length, text: h[2].trim() });
+        continue;
+      }
+
+      // 引用
+      var q = t.match(/^>\s?(.*)$/);
+      if (q) {
+        if (cur && cur.type === "quote") {
+          cur.lines.push(q[1]);
+        } else {
+          flush();
+          cur = { type: "quote", lines: [q[1]] };
+        }
+        continue;
+      }
+
+      // 有序列表
+      var ol = t.match(/^(\d+)[.、)]\s+(.*)$/);
+      if (ol) {
+        if (cur && cur.type === "ol") {
+          cur.items.push(ol[2]);
+        } else {
+          flush();
+          cur = { type: "ol", items: [ol[2]] };
+        }
+        continue;
+      }
+
+      // 无序列表
+      var ul = t.match(/^[-*+·•]\s+(.*)$/);
+      if (ul) {
+        if (cur && cur.type === "ul") {
+          cur.items.push(ul[1]);
+        } else {
+          flush();
+          cur = { type: "ul", items: [ul[1]] };
+        }
+        continue;
+      }
+
+      // 普通段落：连续的非空行合并成一段
+      if (cur && cur.type === "p") {
+        cur.lines.push(t);
+      } else {
+        flush();
+        cur = { type: "p", lines: [t] };
+      }
+    }
+    flush();
+    return blocks;
+  }
+
+  /* 渲染器：把块列表转成 HTML。样式类名和界面/导出共用一套。 */
+  /* 把「像标题的短行」转成 ## 标题，让后面的 Markdown 渲染能分段。
+
+     难点：没有 # 时判断哪行是标题全靠猜。第一版判据太松，
+     把「报价还没回」这种正文也当成了标题，结果上一节变成空段。
+
+     改为两轮：
+       第一轮 先按形式挑候选（短、无标点、独立成行）
+       第二轮 再按「后面的内容量」筛选 ——
+              一个标题下面至少要有 1 行非候选正文，否则它大概率是正文。
+              最后一个候选若后面没有正文，降级为正文。
+
+     不判断具体文字，所以自定义标题（「老板在等什么」）也能认。 */
+  /* 无 # 标记时的分段。
+
+     关键认知：光看文本形式判断不出「短行是标题还是正文」——
+     「老板在等什么」和「报价还没回」在形式上完全一样（7 字、无标点、独立成行），
+     任何启发式都会误判。前两版就栽在这里。
+
+     改用「空行分组」，这是模型输出里最可靠的结构信号：
+       · 有空行 → 按空行切成段，每段第一行当标题
+       · 没有空行 → 不猜，原样返回 null，交给纯 Markdown 渲染
+                   （这时整段是连着的话，本来也不该硬拆）
+
+     这样不会把正文误判成标题，代价是「没有空行的输出不分段」——
+     但这本来就是没结构的输入，硬拆只会更糟。 */
+  function guessHeadings(src) {
+    var lines = String(src || "").replace(/\r\n/g, "\n").split("\n");
+
+    // 已经有 # 就不插手
+    for (var k = 0; k < lines.length; k++) {
+      if (/^#{1,4}\s/.test(lines[k].trim())) return null;
+    }
+
+    // 按空行切成组
+    var groups = [], cur = [];
+    for (var i = 0; i < lines.length; i++) {
+      if (lines[i].trim()) {
+        cur.push(lines[i]);
+      } else if (cur.length) {
+        groups.push(cur);
+        cur = [];
+      }
+    }
+    if (cur.length) groups.push(cur);
+
+    // 少于 2 组 = 没有分段信号，不猜
+    if (groups.length < 2) return null;
+
+    /* 每组第一行当标题，但要有基本约束：
+       - 不超过 20 字（太长不像标题）
+       - 不以句末标点结尾
+       - 这一组至少 2 行（标题 + 内容），只有 1 行的组整体当正文 */
+    var out = [], hits = 0;
+    for (var g = 0; g < groups.length; g++) {
+      var grp = groups[g];
+      var head = grp[0].trim();
+      var okHead = grp.length >= 2 && head.length <= 20 && !/[。！？.!?，,]$/.test(head)
+                   && !/^(\d+[.、)]|[-*+·•]|>)/.test(head);
+
+      if (okHead) {
+        out.push("## " + head);
+        for (var m = 1; m < grp.length; m++) out.push(grp[m]);
+        hits++;
+      } else {
+        for (var n2 = 0; n2 < grp.length; n2++) out.push(grp[n2]);
+      }
+      out.push("");
+    }
+    return hits >= 2 ? out.join("\n") : null;
+  }
+
+  function mdRender(src, opts) {
+    var blocks = mdParse(src);
+    if (!blocks.length) return "";
+    var o = opts || {};
+    var ids = 0;
+    var out = [], i = 0;
+
+    while (i < blocks.length) {
+      var b = blocks[i];
+
+      if (b.type === "h") {
+        // 标题：后面紧跟的块都归到它下面，直到下一个标题
+        var title = b.text, kids = [];
+        i++;
+        while (i < blocks.length && blocks[i].type !== "h") {
+          kids.push(blocks[i]);
+          i++;
+        }
+        ids++;
+        var aid = "md" + ids;
+        var tone = mdTone(title);
+        var inner = kids.map(renderBlock).join("") ||
+          '<div class="lst-wrap"><ul class="lst"><li>（本节无内容）</li></ul></div>';
+        out.push(
+          '<section class="blk ' + tone + '" id="' + aid + '">' +
+            '<div class="blk-head">' +
+              '<span class="blk-num">' + String(ids).padStart(2, "0") + "</span>" +
+              '<span class="blk-title">' + mdInline(title) + "</span>" +
+              '<span class="blk-line"></span>' +
+            "</div>" +
+            '<div class="md-body">' + inner + "</div>" +
+          "</section>"
+        );
+        continue;
+      }
+
+      // 标题之外的零散块（正文开头没有标题的情况）
+      out.push('<section class="blk k-gray">' + renderBlock(b) + "</section>");
+      i++;
+    }
+    return out.join("");
+  }
+
+  function renderBlock(b) {
+    if (b.type === "ol") {
+      return '<ol class="md-ol">' + b.items.map(function (x) {
+        return "<li>" + mdInline(x) + "</li>";
+      }).join("") + "</ol>";
+    }
+    if (b.type === "ul") {
+      return '<div class="lst-wrap"><ul class="lst">' + b.items.map(function (x) {
+        return "<li>" + mdInline(x) + "</li>";
+      }).join("") + "</ul></div>";
+    }
+    if (b.type === "quote") {
+      return '<blockquote class="md-q">' + b.lines.map(mdInline).join("<br>") + "</blockquote>";
+    }
+    if (b.type === "hr") {
+      return '<hr class="md-hr">';
+    }
+    return '<p class="md-p">' + b.lines.map(mdInline).join("<br>") + "</p>";
+  }
+
   function normBody(text) {
     var src = String(text || "").trim();
     if (!src) return "";
 
-    /* 首选：结构化 JSON。模型现在按字段输出，前端不用猜格式。
-       解析失败就走下面的 Markdown 兜底 —— 老结果、用户自配提示词都能显示。 */
+    /* ① 首选：结构化 JSON。字段齐全时能渲染成卡片（带引文分层）。
+       这是效果最好的路径，三个内置模板都走这条。 */
     var obj = parseSummaryJson(src);
-    if (obj && obj.__raw) return normBody(obj.__raw);   // 包装结构里的 Markdown，递归走文本渲染
+    if (obj && obj.__raw) return normBody(obj.__raw);
     if (obj) return renderJsonSummary(obj);
 
-    /* 段落标题。前 4 个是旧模板的，后面是新的「信息过滤器」模板。
-       两套都留着 —— 历史结果用旧段落，不能因为改了模板就显示错乱。
-       顺序有讲究：长名放前面，否则「一句话结论」会被「结论」先匹配走。 */
-    var marks = [
-      "一句话结论", "重点内容", "数字与事实", "可以尝试", "可以做的",
-      "需要我决定或行动的", "需要我行动", "可以略过", "高价值链接",
-      "实用小技巧", "避坑", "机会与活动", "机会 / 活动",
-      "存疑", "关键数据", "待办", "待确认", "结论",
-      "客户需求", "报价与条件", "我方承诺", "待我回复",
-      "决策", "分工", "时间节点", "待跟进",
-    ];
-    var hasMark = marks.some(function (m) { return src.indexOf(m) >= 0; });
-    if (hasMark) {
-      var out = "", buf = [], cur = null;
-      src.split(/\n/).forEach(function (line) {
-        var t = line.trim(), hit = null;
-        for (var i = 0; i < marks.length; i++) {
-          var m = marks[i];
-          if (t === m || t === "【" + m + "】" || t.indexOf(m + "：") === 0) { hit = m; break; }
-          if (t.indexOf(m) === 0 && t.length <= m.length + 1) { hit = m; break; }
-        }
-        if (hit) {
-          if (cur !== null) out += renderPart(cur, buf);
-          cur = hit; buf = [];
-        } else if (t) {
-          buf.push(t);
-        }
-      });
-      if (cur !== null) out += renderPart(cur, buf);
-      if (out) return out;
+    /* ② 旧版 HTML 片段：早期结果直接存了渲染好的 HTML，原样返回。
+       不能重新解析，否则会把已渲染的结构搅乱。 */
+    if (/^\s*<(div|h[1-6]|p|ul|ol|table)\b/i.test(src)) {
+      return src;
     }
-    /* 最后兜底：纯文本。三条重试都没拿到结构化结果时走这里。
-       要点：内容一定完整显示，保留换行；再加一句说明，
-       免得用户以为是自己哪里配错了。 */
+
+    /* ③ 无 # 标记的标题行：模型有时不写 ##，直接一行「一句话结论」。
+       判据是"短、独立成行、不像正文"—— 不依赖具体文字，
+       所以「老板在等什么」这种自定义标题也能认出。 */
+    var guessed = guessHeadings(src);
+    if (guessed) return mdRender(guessed);
+
+    /* ④ 通用 Markdown：按语法解析，不预设标题内容。
+       自定义提示词产出什么标题就渲染什么，模板只提供样式容器。
+       这是「模板通用、内容随便填」的关键 —— 不再依赖 26 个硬编码标题。 */
+    var md = mdRender(src);
+    if (md) return md;
+
+    /* ④ 真兜底：连 Markdown 结构都没有，老实显示原文。
+       不做假结构，但保证内容完整、保留换行。 */
     var plain = src.split(/\n{2,}/).map(function (p) {
       return esc(p).replace(/\n/g, "<br>");
     }).join("<br><br>");
     return '<div class="sec"><div class="sec-h">原始输出</div>' +
-      '<div class="rawnote">本次未能整理成结构化格式，以下为模型原始输出，内容完整。</div>' +
       '<div class="rawtext">' + plain + "</div></div>";
   }
 
@@ -3218,54 +3462,113 @@
      为什么不用 getComputedStyle 逐元素内联：那样每个元素都带一长串
      style，文件能涨到几百 KB，而且没法维护。 */
 
-  // 总结区用到的类（见 renderJsonSummary / normBody 输出的结构）
-  var SUM_CLASSES = [
-    "sec", "sec-h", "concl", "concl-row", "concl-n", "concl-t",
-    "grp", "grp-head", "grp-tog", "grp-title", "grp-sum", "grp-body",
-    "grp-txt", "qlist", "qi", "qi-meta", "qi-who", "qi-date",
-    "qi-quote", "qi-why", "facts", "dtag", "doubt-only",
-    "actions", "tips", "risks", "plain", "empty"
-  ];
+  /* ===== 导出用样式：完全独立，不抽原 stylesheet =====
+     之前那版从 document.styleSheets 里筛规则，踩了三次坑：
+       漏 button 重置 → 标题下多 2px 黑边
+       白底白卡片 → 边框看不见
+       button 默认字号 → 卡片标题比正文还小
+     现在写死一份专供导出的样式，宽页面阅读优化，不受界面样式变动影响。 */
+  // 导出模板里用 escHtml，和界面里的 esc 是同一套转义
+  function escHtml(s) { return esc(s); }
 
-  /* 从 document.styleSheets 里筛出相关的 CSS 规则。
-     同源样式表可以读 cssRules；跨域的读不到，跳过即可（本项目的都在本地）。 */
-  function collectSummaryCss() {
-    var out = [];
-    var varLines = [];   // CSS 变量单独收集，否则颜色全是 var(--xxx) 解析不出来
+  function exportCss() {
+    return `
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:#e9ebee;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC','Hiragino Sans GB','Microsoft YaHei',sans-serif;color:#111827;line-height:1.65;-webkit-font-smoothing:antialiased}
+.page{max-width:740px;margin:0 auto;padding:32px 18px 64px}
 
-    function walk(rules) {
-      for (var i = 0; i < rules.length; i++) {
-        var r = rules[i];
-        // @media / @supports 里嵌套的规则要递归进去
-        if (r.cssRules && r.type !== 1) {
-          var inner = [];
-          for (var j = 0; j < r.cssRules.length; j++) inner.push(r.cssRules[j].cssText);
-          var keep = inner.some(function (t) {
-            return SUM_CLASSES.some(function (c) { return t.indexOf("." + c) >= 0; });
-          });
-          if (keep) out.push(r.cssText);
-          continue;
-        }
-        var sel = r.selectorText || "";
-        // :root 里的变量全收（导出文件要靠它们上色）
-        if (/^:root\b/.test(sel) || /\[data-theme/.test(sel)) {
-          varLines.push(r.cssText);
-          continue;
-        }
-        var hit = SUM_CLASSES.some(function (c) {
-          return new RegExp("\\." + c + "(?![\\w-])").test(sel);
-        });
-        if (hit) out.push(r.cssText);
-      }
-    }
+.cover{position:relative;border-radius:16px;padding:30px 30px 26px;color:#fff;overflow:hidden;background:linear-gradient(125deg,#07211a 0%,#0b3226 38%,#114b34 72%,#1a6344 100%)}
+.cover .mesh{position:absolute;inset:0;opacity:.07;background-image:linear-gradient(#fff 1px,transparent 1px),linear-gradient(90deg,#fff 1px,transparent 1px);background-size:26px 26px}
+.cover .glow{position:absolute;right:-60px;top:-90px;width:260px;height:260px;border-radius:50%;background:radial-gradient(circle,rgba(14,207,106,.32),transparent 68%)}
+.cover .glow2{position:absolute;left:38%;bottom:-110px;width:200px;height:200px;border-radius:50%;background:radial-gradient(circle,rgba(7,193,96,.16),transparent 70%)}
+.cv-in{position:relative;z-index:1}
+.cv-top{display:flex;align-items:center;justify-content:space-between;gap:14px;margin-bottom:14px}
+.cv-tag{display:inline-flex;align-items:center;gap:6px;font-size:8.5px;letter-spacing:.19em;color:#7fb599;font-weight:600}
+.cv-tag i{width:4px;height:4px;border-radius:50%;background:#0ecf6a;box-shadow:0 0 0 3px rgba(14,207,106,.20)}
+.cv-count{display:inline-flex;align-items:baseline;gap:4px;padding:3px 10px;border-radius:99px;background:rgba(255,255,255,.08);border:1px solid rgba(255,255,255,.10);font-size:9.5px;color:#8fbda6}
+.cv-count b{font-size:13px;font-weight:600;color:#fff;font-variant-numeric:tabular-nums}
+.cv-name{font-size:27px;font-weight:600;letter-spacing:-.035em;line-height:1.22;background:linear-gradient(96deg,#fff 0%,#f0fff7 42%,#9de8bd 100%);-webkit-background-clip:text;background-clip:text;-webkit-text-fill-color:transparent;text-shadow:0 2px 20px rgba(14,207,106,.18)}
+.cv-rule{height:1px;margin:14px 0 12px;background:linear-gradient(90deg,rgba(14,207,106,.55),rgba(14,207,106,.10),transparent)}
+.cv-meta{display:flex;align-items:center;gap:9px;flex-wrap:wrap;font-size:10.5px;color:#6d9a84}
+.cv-meta b{font-weight:400;color:#3d6b58}
 
-    for (var i = 0; i < document.styleSheets.length; i++) {
-      try {
-        var sheet = document.styleSheets[i];
-        if (sheet.cssRules) walk(sheet.cssRules);
-      } catch (e) { /* 跨域样式表跳过 */ }
-    }
-    return varLines.join("\n") + "\n" + out.join("\n");
+.navbar{position:sticky;top:0;z-index:20;margin:14px 0 0;padding:8px 0;background:rgba(233,235,238,.92);backdrop-filter:blur(10px);-webkit-backdrop-filter:blur(10px)}
+.nav{display:flex;gap:6px;flex-wrap:wrap}
+.nav a{display:inline-flex;align-items:center;gap:5px;padding:5px 11px 5px 12px;border-radius:99px;background:#fff;border:1px solid #e2e6ea;font-size:11.5px;color:#4d5862;text-decoration:none}
+.nav a:hover{border-color:#a9dcc1;background:#f4fbf7}
+.nav a b{font-weight:600;color:#07984f;font-size:11px;font-variant-numeric:tabular-nums}
+
+.paper{background:#fff;border-radius:16px;padding:0 30px 38px;margin-top:12px;box-shadow:0 2px 14px rgba(13,42,31,.06)}
+.blk{padding-top:30px;scroll-margin-top:60px}
+.blk-head{display:flex;align-items:center;gap:10px;margin-bottom:15px}
+.blk-num{flex:0 0 auto;width:24px;height:24px;border-radius:7px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:600}
+.blk-title{font-size:15.5px;font-weight:600;letter-spacing:-.01em;color:#0f1a14}
+.blk-line{flex:1;height:1px;background:linear-gradient(90deg,#e8ebee,transparent)}
+
+.concl-box{background:linear-gradient(135deg,#f2fbf6 0%,#e9f8f0 100%);border:1px solid #d3eedf;border-radius:12px;padding:4px 18px}
+.cl{display:flex;gap:12px;padding:13px 0;border-bottom:1px dashed #cbe7d9}
+.cl:last-child{border-bottom:0}
+.cl-n{flex:0 0 auto;width:21px;height:21px;border-radius:50%;background:#0aa35c;color:#fff;font-size:11px;font-weight:600;display:flex;align-items:center;justify-content:center;margin-top:1px}
+.cl-t{flex:1;font-size:13.8px;color:#12241c;line-height:1.75}
+
+.card{position:relative;border:1px solid #e6eaed;border-radius:11px;margin-bottom:14px;overflow:hidden;background:#fff}
+.card::before{content:"";position:absolute;left:0;top:0;bottom:0;width:3.5px;background:linear-gradient(180deg,#07c160,#0a9a53)}
+.card-hd{padding:15px 18px 0 20px;display:flex;align-items:flex-start;gap:9px}
+.card-idx{flex:0 0 auto;font-size:9.5px;font-weight:600;color:#07a356;background:#eefaf3;border-radius:4px;padding:2px 6px;margin-top:2px}
+.card-t{flex:1;font-size:14.5px;font-weight:600;color:#0f1a14;line-height:1.45}
+.card-s{padding:5px 18px 0 20px;font-size:12px;color:#6b7280;line-height:1.6}
+.qlist{padding:3px 18px 13px 20px;margin-top:6px}
+.q{padding:9px 0;border-bottom:1px dashed #eef1f3}
+.q:last-child{border-bottom:0;padding-bottom:0}
+.q-meta{display:flex;align-items:center;gap:7px;margin-bottom:4px}
+.q-who{font-size:11px;font-weight:600;color:#1565a8}
+.q-date{font-size:9.5px;color:#adb3ba}
+.q-quote{font-size:12.5px;color:#1a2320;line-height:1.68;padding-left:9px;border-left:2px solid #dcefe4}
+.q-why{font-size:11.5px;color:#8b9199;line-height:1.6;margin-top:5px;padding-left:11px;position:relative}
+.q-why::before{content:"";position:absolute;left:0;top:7px;width:4.5px;height:4.5px;border-radius:50%;background:#cfe6da}
+
+/* Markdown 区块的通用容器 */
+.md-body{padding-top:2px}
+.md-p{font-size:13.5px;color:#1a2320;line-height:1.75;margin:0 0 10px}
+.md-p:last-child{margin-bottom:0}
+.md-p strong{font-weight:600;color:#0f1a14}
+.md-ol{margin:0;padding:0;list-style:none;counter-reset:mdo}
+.md-ol li{position:relative;padding:7px 0 7px 26px;font-size:13.5px;color:#1a2320;line-height:1.72;counter-increment:mdo}
+.md-ol li::before{content:counter(mdo);position:absolute;left:0;top:8px;width:18px;height:18px;border-radius:50%;background:#e8f7ee;color:#07984f;font-size:10px;font-weight:600;display:flex;align-items:center;justify-content:center}
+.md-q{margin:8px 0;padding:8px 0 8px 12px;border-left:2px solid #dce7e0;font-size:13px;color:#4d5862;line-height:1.7}
+.md-hr{height:1px;border:0;background:#eef0f2;margin:14px 0}
+.md-body a{color:#07984f;text-decoration:underline;text-underline-offset:2px}
+.md-body code{font-family:ui-monospace,Menlo,monospace;font-size:.92em;background:#f1f3f5;padding:1px 4px;border-radius:3px}
+
+.lst-wrap{border-radius:10px;padding:2px 16px}
+.lst{list-style:none}
+.lst li{position:relative;padding:9px 0 9px 20px;font-size:13px;color:#1a2320;line-height:1.72;border-bottom:1px solid rgba(0,0,0,.04)}
+.lst li:last-child{border-bottom:0}
+.lst li::before{content:"";position:absolute;left:3px;top:16px;width:5.5px;height:5.5px;border-radius:1.5px;transform:rotate(45deg)}
+
+.k-green .blk-num{background:#e8f7ee;color:#07984f}
+.k-green .lst-wrap{background:#f4fbf7;border:1px solid #d9efe3}
+.k-green .lst li::before{background:#0eb56a}
+.k-amber .blk-num{background:#fdf3e3;color:#b57708}
+.k-amber .lst-wrap{background:#fefaf3;border:1px solid #f8ecd8}
+.k-amber .lst li::before{background:#e8a838}
+.k-blue .blk-num{background:#e9f2fb;color:#1565a8}
+.k-blue .lst-wrap{background:#f4f9fe;border:1px solid #dae8f6}
+.k-blue .lst li::before{background:#3d8ed0}
+.k-red .blk-num{background:#fdeeee;color:#b23a35}
+.k-red .lst-wrap{background:#fef6f5;border:1px solid #f7e0dd}
+.k-red .lst li::before{background:#d96860}
+.k-gray .blk-num{background:#f1f3f5;color:#5b6570}
+.k-gray .lst-wrap{background:#fafbfc;border:1px solid #eaedf0}
+.k-gray .lst li::before{background:#9aa4ae}
+
+.foot{margin-top:32px;padding-top:15px;border-top:1px solid #eef0f2;display:flex;justify-content:space-between;font-size:10px;color:#b0b5bc}
+button{font-family:inherit;font-size:inherit;border:0;background:none;cursor:pointer;color:inherit;padding:0;text-align:left}
+
+html{scroll-behavior:smooth}
+@media print{body{background:#fff}.page{max-width:none;padding:0}.cover{border-radius:0}.paper{box-shadow:none}.nav,.navbar{display:none}.blk{page-break-inside:avoid}}
+@media (max-width:640px){.cover{padding:22px 20px 20px}.cv-name{font-size:21px}.paper{padding:0 18px 30px}.card-hd,.card-s,.qlist{padding-left:16px;padding-right:13px}}
+`;
   }
 
   /* 把折叠的卡片全部展开：导出的文件是静态的，内容应该都看得见 */
@@ -3277,57 +3580,131 @@
       var body = g.querySelector(".grp-body");
       if (body) body.hidden = false;
       var tog = g.querySelector(".grp-tog");
-      if (tog) tog.style.display = "none";   // 静态文件不需要折叠按钮
+      if (tog) tog.style.display = "none";
     });
     return box.innerHTML;
   }
 
+  /* 从渲染好的 body 里抽出导航项：标题 + 条目数。
+     不依赖固定标题，有几段就生成几个。 */
+  function collectNav(html) {
+    var box = document.createElement("div");
+    box.innerHTML = html;
+    var out = [];
+
+    /* 两条渲染路径产出不同的外壳：
+         Markdown → <section class="blk k-*">
+         JSON     → <div class="sec">
+       这里统一处理，导出模板只认 .blk，所以先把 .sec 转成 .blk。 */
+    /* 类名映射：界面渲染用的类 → 导出样式用的类。
+       两套类名不一致是因为界面样式和导出样式独立维护，
+       这里做桥接，避免在导出 CSS 里重复定义一套界面样式。 */
+    var CLASS_MAP = {
+      "concl": "", "concl-row": "cl", "concl-n": "cl-n", "concl-t": "cl-t",
+      "grp": "card", "grp-head": "card-hd", "grp-txt": "", "grp-title": "card-t",
+      "grp-sum": "card-s", "grp-body": "qlist", "grp-tog": "",
+      "qlist": "qlist", "qi": "q", "qi-meta": "q-meta",
+      "qi-who": "q-who", "qi-date": "q-date", "qi-quote": "q-quote", "qi-why": "q-why",
+      "plain": "lst-wrap", "actions": "", "facts": "", "tips": "", "risks": "",
+      "linklist": "lst-wrap", "linkrow": "q",
+    };
+
+    function remap(root) {
+      root.querySelectorAll("[class]").forEach(function (el) {
+        var parts = String(el.className).split(/\s+/).filter(Boolean);
+        var next = [];
+        parts.forEach(function (c) {
+          if (c in CLASS_MAP) {
+            if (CLASS_MAP[c]) next.push(CLASS_MAP[c]);
+          } else {
+            next.push(c);
+          }
+        });
+        el.className = next.join(" ");
+      });
+    }
+
+    box.querySelectorAll(".sec").forEach(function (sec) {
+      var h = sec.querySelector(".sec-h");
+      var title = h ? h.textContent.trim() : "";
+      var blk = document.createElement("section");
+      blk.className = "blk " + mdTone(title);
+      var num = document.createElement("div");
+      num.className = "blk-head";
+      num.innerHTML = '<span class="blk-num"></span>' +
+        '<span class="blk-title">' + escHtml(title) + "</span>" +
+        '<span class="blk-line"></span>';
+      var body = document.createElement("div");
+      body.className = "md-body";
+      while (sec.firstChild) body.appendChild(sec.firstChild);
+      var oldH = body.querySelector(".sec-h");
+      if (oldH) oldH.remove();
+      remap(body);
+      blk.appendChild(num);
+      blk.appendChild(body);
+      sec.parentNode.replaceChild(blk, sec);
+    });
+
+    box.querySelectorAll(".blk").forEach(function (sec, i) {
+      if (!sec.id) sec.id = "x" + (i + 1);
+      var t = sec.querySelector(".blk-title");
+      var nb = sec.querySelector(".blk-num");
+      if (nb) nb.textContent = String(i + 1).padStart(2, "0");
+      /* 条目数：优先数真正的条目元素；都没有时按段落数算，
+         保证导航上的数字不为 0（0 看着像没内容）。 */
+      var n = sec.querySelectorAll("li, .cl, .q, .concl-row, .card").length;
+      if (!n) n = sec.querySelectorAll(".md-p, .md-q").length;
+      if (!n) n = 1;
+      out.push({ id: sec.id, title: t ? t.textContent.trim() : ("第 " + (i + 1) + " 段"), count: n });
+    });
+    return { nav: out, html: box.innerHTML };
+  }
+
   function buildSummaryHtml(rec) {
     var name = rec.name || "聊天总结";
-    var meta = [rec.date, rec.hm, (rec.count || 0) + " 条", rec.model]
-      .filter(Boolean).join(" · ");
-    var css = collectSummaryCss();
-    var body = expandAllGroups(rec.body || "");
+    var date = rec.date || "";
+    var hm = rec.hm || "";
+    var count = rec.count || 0;
+    var model = rec.model || "";
+
+    /* 先把内容渲染成统一结构，再套模板。
+       三种输入都能处理：
+         JSON  → 卡片式（引文分层，效果最好）
+         Markdown / 无标记文本 → 按语法或空行分段
+         纯文本 → 老实显示 */
+    var bodyHtml = expandAllGroups(rec.body || "");
+    var packed = collectNav(bodyHtml);
+    var navHtml = packed.nav.map(function (n) {
+      return '<a href="#' + escHtml(n.id) + '"><span>' + escHtml(n.title) +
+             "</span><b>" + n.count + "</b></a>";
+    }).join("");
+
     return '<!DOCTYPE html>\n<html lang="zh-CN">\n<head>\n' +
       '<meta charset="utf-8">\n' +
       '<meta name="viewport" content="width=device-width,initial-scale=1">\n' +
-      "<title>" + escHtml(name) + " · " + escHtml(rec.date || "") + "</title>\n" +
-      "<style>\n" + css + "\n" +
-      /* 导出页自己的容器样式。
-         body 用浅灰 #f2f3f5 而不是纯白 —— 卡片的边框是 rgba(0,0,0,.07)，
-         在白底上几乎看不见，卡片就"消失"了。原界面就是灰底白卡片。 */
-      "body{margin:0;padding:28px 20px 56px;background:#f2f3f5;" +
-      "font-family:-apple-system,BlinkMacSystemFont,'Segoe UI','PingFang SC'," +
-      "'Microsoft YaHei',sans-serif;color:#17181a;line-height:1.6}\n" +
-      /* 正文放在白纸上，卡片再靠边框和 Paper 区分 */
-      ".wrap{max-width:760px;margin:0 auto;background:#fff;border-radius:12px;" +
-      "padding:28px 32px 40px;border:1px solid rgba(0,0,0,.06)}\n" +
-      /* 白纸上的卡片需要更实的边框，否则还是看不清 */
-      ".grp{border-color:rgba(0,0,0,.13);background:#fbfcfc}\n" +
-      /* 基础重置必须带上。原界面的 style.css 开头有 button{border:0}，
-         导出时只抽了总结相关的类规则，漏掉了这条 ——
-         于是 <button class="grp-head"> 留着浏览器默认的
-         2px outset 黑边，卡片标题下面就多出一条又黑又粗的线。 */
-      "button{font-family:inherit;border:0;background:none;cursor:pointer;" +
-      "color:inherit;padding:0;text-align:left}\n" +
-      "button *{pointer-events:none}\n" +
-      ".exp-head{border-bottom:1px solid #e6e8ea;padding-bottom:14px;margin-bottom:20px}\n" +
-      ".exp-name{font-size:20px;font-weight:600;margin-bottom:6px}\n" +
-      ".exp-meta{font-size:12px;color:#8a8f97}\n" +
-      ".res-body{font-size:14px}\n" +
-      "@media print{body{padding:0}.wrap{max-width:none}}\n" +
-      "</style>\n</head>\n<body>\n" +
-      '<div class="wrap">\n' +
-      '<div class="exp-head"><div class="exp-name">' + escHtml(name) + "</div>" +
-      '<div class="exp-meta">' + escHtml(meta) + "</div></div>\n" +
-      '<div class="res-body">' + body + "</div>\n" +
-      "</div>\n</body>\n</html>";
-  }
-
-  function escHtml(s) {
-    return String(s == null ? "" : s)
-      .replace(/&/g, "&amp;").replace(/</g, "&lt;")
-      .replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      "<title>" + escHtml(name) + (date ? " · " + escHtml(date) : "") + "</title>\n" +
+      "<style>" + exportCss() + "</style>\n</head>\n<body>\n" +
+      '<div class="page">\n' +
+      '<header class="cover">' +
+        '<div class="mesh"></div><div class="glow"></div><div class="glow2"></div>' +
+        '<div class="cv-in">' +
+          '<div class="cv-top">' +
+            '<span class="cv-tag"><i></i>CHAT SUMMARY</span>' +
+            (count ? '<span class="cv-count"><b>' + count + "</b>条消息</span>" : "") +
+          "</div>" +
+          '<h1 class="cv-name">' + escHtml(name) + "</h1>" +
+          '<div class="cv-rule"></div>' +
+          '<div class="cv-meta">' +
+            (date ? "<span>" + escHtml(date) + " " + escHtml(hm) + "</span>" : "") +
+            (model ? "<b>·</b><span>" + escHtml(model) + "</span>" : "") +
+          "</div>" +
+        "</div>" +
+      "</header>\n" +
+      (navHtml ? '<div class="navbar"><nav class="nav">' + navHtml + "</nav></div>\n" : "") +
+      '<main class="paper">' + packed.html +
+        '<div class="foot"><span>由 chatview 生成</span><span>' +
+        escHtml(date) + " " + escHtml(hm) + "</span></div>" +
+      "</main>\n</div>\n</body>\n</html>";
   }
 
   /* 文件名里不能有 \ / : * ? " < > | */

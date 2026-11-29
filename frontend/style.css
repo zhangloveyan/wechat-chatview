@@ -1100,3 +1100,43 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 
 .cfg-note{padding:4px 4px 14px;font-size:var(--fs-xs);color:var(--text-3);
   line-height:1.55}
+
+/* ================= 通用 Markdown 渲染 =================
+   自定义提示词产出什么标题就渲染什么，这里只提供容器样式。
+   配色类 k-amber/k-green/k-blue/k-red/k-gray 见下方统一映射。 */
+.md-body{padding-top:2px}
+.md-p{font-size:var(--fs-md);color:var(--text);line-height:1.75;margin:0 0 10px}
+.md-p:last-child{margin-bottom:0}
+.md-p strong{font-weight:500;color:var(--text)}
+.md-ol{margin:0;padding-left:0;list-style:none;counter-reset:mdo}
+.md-ol li{position:relative;padding:7px 0 7px 26px;font-size:var(--fs-md);
+  color:var(--text);line-height:1.7;counter-increment:mdo}
+.md-ol li::before{content:counter(mdo);position:absolute;left:0;top:8px;
+  width:18px;height:18px;border-radius:50%;background:var(--accent-soft);
+  color:var(--accent-ink);font-size:var(--fs-2xs);font-weight:500;
+  display:flex;align-items:center;justify-content:center}
+.md-q{margin:8px 0;padding:8px 0 8px 12px;border-left:2px solid var(--line-strong);
+  font-size:var(--fs-sm);color:var(--text-2);line-height:1.7}
+.md-hr{height:1px;border:0;background:var(--line);margin:14px 0}
+.md-body a{color:var(--accent-ink);text-decoration:underline;text-underline-offset:2px}
+.md-body code{font-family:var(--mono,monospace);font-size:.92em;
+  background:var(--chip);padding:1px 4px;border-radius:3px}
+
+/* 配色映射：和导出页保持同一套语义 */
+.k-green .blk-num{background:rgba(7,193,96,.12);color:#07984f}
+.k-amber .blk-num{background:rgba(232,168,56,.15);color:#a06b0c}
+.k-blue .blk-num{background:rgba(61,142,208,.13);color:#1565a8}
+.k-red .blk-num{background:rgba(217,104,96,.13);color:#a9403a}
+.k-gray .blk-num{background:var(--chip);color:var(--text-2)}
+.k-green .lst-wrap{background:rgba(7,193,96,.045);border:1px solid rgba(7,193,96,.14)}
+.k-amber .lst-wrap{background:rgba(232,168,56,.055);border:1px solid rgba(232,168,56,.18)}
+.k-blue .lst-wrap{background:rgba(61,142,208,.05);border:1px solid rgba(61,142,208,.16)}
+.k-red .lst-wrap{background:rgba(217,104,96,.05);border:1px solid rgba(217,104,96,.16)}
+.k-gray .lst-wrap{background:var(--chip);border:1px solid var(--line)}
+.k-green .lst li::before{background:#0eb56a}
+.k-amber .lst li::before{background:#e8a838}
+.k-blue .lst li::before{background:#3d8ed0}
+.k-red .lst li::before{background:#d96860}
+.k-gray .lst li::before{background:var(--text-3)}
+/* 区块头与标题：Markdown 渲染的段落共用界面已有样式 */
+.md-body .blk-head{margin-bottom:10px}
