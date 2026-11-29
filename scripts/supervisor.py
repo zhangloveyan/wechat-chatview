@@ -232,7 +232,13 @@ class Sup:
             pass
 
     def _health_ok(self) -> bool:
-        """问 /api/health：能连上、能返回 JSON、ok 字段为真。
+        """问 /api/health：能连上、能在 5 秒内返回 JSON，就算活着。
+
+        不看 ok 字段：ok=false 表示「有性能告警」（CPU 峰值、同步延迟、内存涨），
+        服务本身是好的。原来把它当成假死，CPU 一过 10% 就杀进程重启，
+        正在进行的 AI 总结请求被一起杀掉，前端只能退回本地摘要
+        （11-29 20:50 实测：生成到一半，CPU 告警触发重启）。
+        重启治不了性能告警，只会制造故障，所以这里只判断进程是否还能响应。
 
         捕获面要足够宽 —— 这里抛任何未捕获异常都会顺着 watchdog_tick
         冒到主循环，而主循环只拦 KeyboardInterrupt，整个监管线程就死了
@@ -242,7 +248,7 @@ class Sup:
             with urllib.request.urlopen(
                     f"http://127.0.0.1:{self.port}/api/health", timeout=5) as r:
                 d = json.loads(r.read())
-            return bool(d.get("ok"))
+            return isinstance(d, dict)
         except Exception:      # noqa: BLE001  监控探活绝不能因为异常把循环打死
             return False
 
