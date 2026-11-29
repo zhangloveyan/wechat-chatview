@@ -240,7 +240,7 @@ chatview 不登录账号、不注入微信进程、不发消息，只是读取�
 
 同步做的是增量：大多数时候每 2 秒只读几 KB，正常运行时 CPU 占用不到 1%。首次解密 600 多 MB 的数据库约 3 秒，之后冷启动约 0.3 秒。
 
-同步原理、判据推导、接口和监控的完整说明见 [docs/README.md](docs/README.md)。
+同步原理、判据推导和监控说明见 [docs/DESIGN.md](docs/DESIGN.md)。
 
 ## 开发
 
@@ -253,7 +253,7 @@ chatview 不登录账号、不注入微信进程、不发消息，只是读取�
 
 不连后端时，直接用浏览器打开 `frontend/index.html` 就会进入演示模式，使用 `frontend/mock.js` 的假数据。
 
-待办和规划见 [docs/TODO.md](docs/TODO.md)。
+已知问题见 [docs/DESIGN.md](docs/DESIGN.md#12-已知问题与演进方向)。
 
 ## 许可与免责
 
