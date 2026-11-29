@@ -539,6 +539,21 @@
 
 <div class="toast" id="toast" role="status"></div>
 
+<!-- 通用对话框：替代 confirm() / prompt()。
+     系统弹窗样式改不了，和界面风格不搭。 -->
+<div class="dlg" id="dlg" hidden>
+  <div class="dlg-mask" id="dlgMask"></div>
+  <div class="dlg-box" role="dialog" aria-modal="true">
+    <div class="dlg-title" id="dlgTitle"></div>
+    <div class="dlg-body" id="dlgBody"></div>
+    <input class="inp dlg-input" id="dlgInput" hidden>
+    <div class="dlg-acts">
+      <button class="btn" id="dlgCancel">取消</button>
+      <button class="btn primary" id="dlgOk">确认</button>
+    </div>
+  </div>
+</div>
+
 <script src="mock.js"></script>
 <script src="app.js"></script>
 </body>

@@ -94,6 +94,83 @@
     toastTimer = setTimeout(function () { el.classList.remove("show"); }, 1700);
   }
 
+  /* ================= 通用对话框 =================
+     替代 confirm() / prompt() —— 系统弹窗样式改不了，和界面风格不搭。
+     两种用法：
+       dlgConfirm({title, body, okText, danger})        → Promise<bool>
+       dlgPrompt({title, body, placeholder, value})     → Promise<string|null>
+     都用同一套样式，避免每个地方各写一份。 */
+  var dlgResolve = null;
+
+  function dlgOpen(opts) {
+    var box = $("dlg");
+    if (!box) return null;
+    $("dlgTitle").textContent = opts.title || "";
+    $("dlgBody").textContent = opts.body || "";
+    $("dlgBody").hidden = !opts.body;
+    var input = $("dlgInput");
+    input.hidden = !opts.withInput;
+    if (opts.withInput) {
+      input.value = opts.value || "";
+      input.placeholder = opts.placeholder || "";
+    }
+    $("dlgOk").textContent = opts.okText || "确认";
+    $("dlgOk").classList.toggle("primary", true);
+    // 危险操作用红色按钮
+    $("dlgOk").classList.toggle("danger", !!opts.danger);
+    $("dlgCancel").textContent = opts.cancelText || "取消";
+    $("dlgCancel").hidden = opts.hideCancel === true;
+    box.hidden = false;
+    // 输入模式自动聚焦并全选，改名字时直接覆盖
+    if (opts.withInput) {
+      setTimeout(function () { input.focus(); input.select(); }, 30);
+    } else {
+      setTimeout(function () { $("dlgOk").focus(); }, 30);
+    }
+    return new Promise(function (resolve) { dlgResolve = resolve; });
+  }
+
+  function dlgClose(result) {
+    var box = $("dlg");
+    if (box) box.hidden = true;
+    var r = dlgResolve;
+    dlgResolve = null;
+    if (r) r(result);
+  }
+
+  function dlgConfirm(opts) {
+    if (typeof opts === "string") opts = { body: opts };
+    return dlgOpen(Object.assign({ withInput: false }, opts)).then(function (ok) {
+      return ok === true;
+    });
+  }
+
+  function dlgPrompt(opts) {
+    if (typeof opts === "string") opts = { title: opts };
+    var merged = Object.assign({ withInput: true }, opts);
+    return dlgOpen(merged).then(function (ok) {
+      if (ok !== true) return null;
+      var v = $("dlgInput").value.trim();
+      return v || null;
+    });
+  }
+
+  function dlgBind() {
+    var box = $("dlg");
+    if (!box) return;
+    $("dlgOk").addEventListener("click", function () { dlgClose(true); });
+    $("dlgCancel").addEventListener("click", function () { dlgClose(false); });
+    $("dlgMask").addEventListener("click", function () { dlgClose(false); });
+    // 输入框里回车=确认，Esc=取消；无输入时也支持这两个键
+    document.addEventListener("keydown", function (e) {
+      if (box.hidden) return;
+      if (e.key === "Escape") { e.preventDefault(); dlgClose(false); }
+      if (e.key === "Enter" && document.activeElement === $("dlgInput")) {
+        e.preventDefault(); dlgClose(true);
+      }
+    });
+  }
+
   /* ================= 数据层（逐条容错） ================= */
   async function readAPI(path, params) {
     var query = params ? "?" + params : "";
@@ -1055,6 +1132,8 @@
     renderGroups: function (lines) { return renderGroups(lines); },
     gcfg: function () { return gcfg(); },
     uiDefaults: function () { return st.uiDefaults; },
+    dlgConfirm: function (o) { return dlgConfirm(o); },
+    dlgPrompt: function (o) { return dlgPrompt(o); },
   };
 
   function renderResult(streamText) {
@@ -1508,7 +1587,13 @@
     var cur = pmState.items.find(function (x) { return x.id === pmState.selected; });
     // 当前这条有未保存的改动，切走前问一句
     if (cur && ta && ta.value !== cur.text) {
-      if (!confirm("「" + cur.label + "」有未保存的修改，切换会丢掉。\n继续吗？")) return;
+      var go = await dlgConfirm({
+        title: "切换提示词",
+        body: "「" + cur.label + "」有未保存的修改，切换会丢掉。",
+        okText: "继续切换",
+        danger: true,
+      });
+      if (!go) return;
     }
     try {
       pmApply(await pmFetch("/api/prompts/select", { id: id }));
@@ -1527,7 +1612,13 @@
   async function pmRestore() {
     var cur = pmState.items.find(function (x) { return x.id === pmState.selected; });
     if (!cur || !cur.builtin) return;
-    if (!confirm("恢复「" + cur.label + "」的出厂内容？你改过的会丢掉。")) return;
+    var goRestore = await dlgConfirm({
+      title: "恢复出厂内容",
+      body: "「" + cur.label + "」会变回系统原版，你改过的内容会丢掉。",
+      okText: "恢复",
+      danger: true,
+    });
+    if (!goRestore) return;
     try {
       pmApply(await pmFetch("/api/prompts/restore", { id: cur.id }));
       toast("已恢复出厂内容");
@@ -1597,7 +1688,13 @@
   async function pmDelete(id) {
     var it = pmState.items.find(function (x) { return x.id === id; });
     if (!it || it.builtin) return;
-    if (!confirm("删除「" + it.label + "」？删了就找不回来了。")) return;
+    var goDel = await dlgConfirm({
+      title: "删除提示词",
+      body: "「" + it.label + "」删了就找不回来了。",
+      okText: "删除",
+      danger: true,
+    });
+    if (!goDel) return;
     try {
       pmApply(await pmFetch("/api/prompts/delete", { id: id }));
       toast("已删除");
@@ -1770,7 +1867,13 @@
     var m = mmState.models.find(function (x) { return x.id === mid; });
     if (!m) return;
     if (mid === mmState.selected) { toast("这是正在用的模型，请先切到别的再删"); return; }
-    if (!confirm("删除「" + m.name + "」？删了就找不回来了。")) return;
+    var goDelModel = await dlgConfirm({
+      title: "删除模型",
+      body: "「" + m.name + "」删了就找不回来了。",
+      okText: "删除",
+      danger: true,
+    });
+    if (!goDelModel) return;
     try {
       mmApply(await mmFetch("/api/models/delete", { id: mid }));
       toast("已删除");
@@ -2724,6 +2827,9 @@
 
     // 大模型页（左列表 + 右编辑）
     mmBind();
+
+    // 通用对话框（替代 confirm / prompt）
+    dlgBind();
 
     /* 设置页左导航切换。一次绑定管所有项，不依赖 DOM 顺序。 */
     document.querySelectorAll(".set-nav-item").forEach(function (b) {

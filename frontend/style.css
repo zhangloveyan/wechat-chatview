@@ -1032,3 +1032,28 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .pm-new:hover{border-color:var(--accent-line);color:var(--accent-ink);background:var(--accent-soft)}
 .pm-new svg{opacity:.7}
 .pm-new:hover svg{opacity:1}
+
+/* ================= 通用对话框 =================
+   替代 confirm()/prompt()。系统弹窗样式改不了，和界面风格不搭。
+   所有确认、输入类操作统一走这里。 */
+.dlg{position:fixed;inset:0;z-index:200;display:flex;align-items:center;justify-content:center}
+.dlg-mask{position:absolute;inset:0;background:rgba(0,0,0,.32);
+  animation:dlgFade .16s ease-out}
+[data-theme="dark"] .dlg-mask{background:rgba(0,0,0,.55)}
+.dlg-box{position:relative;width:360px;max-width:calc(100vw - 48px);
+  background:var(--panel);border-radius:12px;padding:20px 22px 16px;
+  box-shadow:var(--shadow-pop);animation:dlgIn .18s ease-out}
+.dlg-title{font-size:var(--fs-lg);font-weight:500;color:var(--text);
+  line-height:1.4;margin-bottom:8px}
+.dlg-body{font-size:var(--fs-md);color:var(--text-2);line-height:1.6;
+  margin-bottom:16px;word-break:break-word}
+.dlg-input{width:100%;height:34px;margin-bottom:16px;display:block}
+.dlg-acts{display:flex;gap:8px;justify-content:flex-end}
+.dlg-acts .btn{height:32px;padding:0 18px;font-size:var(--fs-md)}
+/* 危险操作：红色实心，和其他绿色主按钮区分开 */
+.dlg-acts .btn.primary.danger{background:var(--unread);border-color:var(--unread);color:#fff}
+.dlg-acts .btn.primary.danger:hover{filter:brightness(.92)}
+
+@keyframes dlgFade{from{opacity:0}to{opacity:1}}
+@keyframes dlgIn{from{opacity:0;transform:translateY(6px) scale(.98)}
+  to{opacity:1;transform:none}}
