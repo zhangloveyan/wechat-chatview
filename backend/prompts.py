@@ -77,6 +77,8 @@ def list_all(builtin: list[dict]) -> dict:
             "builtin": True,
             # 前端据此决定"恢复"按钮是否可点
             "edited": isinstance(custom_text, str) and custom_text.strip() != "",
+            # 段落标题（JSON 字段 → 显示名）；自定义提示词没有，前端用默认标题
+            "sections": dict(b.get("sections") or {}),
         })
     for c in data["custom"]:
         if not isinstance(c, dict) or not c.get("id"):

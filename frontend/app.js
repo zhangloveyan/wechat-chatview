@@ -432,13 +432,24 @@
   /* 某个群实际生效的提示词正文。
      先看群配置选的 promptId，没有就用全局的，再没有就用第一个内置模板。 */
   function effectivePrompt(sid) {
+    var hit = effectivePromptItem(sid);
+    return hit ? hit.text : (st.uiPrompt || UI_FALLBACK.prompt || "");
+  }
+
+  /* 生效的提示词条目（含 id 和段落标题 sections），找不到返回 null。 */
+  /* 模板显示名：去掉「（推荐）」这类列表里才需要的后缀。后端 prompt_name 同一规则。 */
+  function promptName(label) {
+    return String(label || "").replace(/[（(][^）)]*[）)]\s*$/, "").trim();
+  }
+
+  function effectivePromptItem(sid) {
     var pid = "";
     var own = st.cfg[sid];
     if (own && own.promptId) pid = own.promptId;
     if (!pid) pid = (st.gcfg && st.gcfg.promptId) || "";
     var hit = pmState.items.find(function (x) { return x.id === pid; });
     if (!hit && pmState.items.length) hit = pmState.items[0];
-    return hit ? hit.text : (st.uiPrompt || UI_FALLBACK.prompt || "");
+    return hit || null;
   }
 
   /* ================= 会话列表 ================= */
@@ -1210,7 +1221,8 @@
       $("resActs").hidden = true;   // 没有结果就没有可复制/删除的东西
       return;
     }
-    var metaText = rec ? (rec.date + " " + rec.hm + " · " + rec.count + " 条 · " + rec.model) : "生成中…";
+    var metaText = rec ? (rec.date + " " + rec.hm + " · " + rec.count + " 条" +
+      (rec.promptLabel ? " · " + rec.promptLabel : "") + " · " + rec.model) : "生成中…";
     if (streamText != null) metaText = "生成中 · 正在整理 " + selSet().size + " 条";
     $("resMeta").textContent = metaText;
     $("resMeta").hidden = st.collapsed;
@@ -1421,7 +1433,8 @@
       html += '<div class="hitem' + (isOpen ? " open" : "") + '" data-rid="' + esc(r.id) + '">' +
         '<div class="hitem-top"><div class="h-main"><div class="h-t">' + r.count + " 条 · " + esc(r.range) +
           (r.task ? '<span class="tag-sess">定时</span>' : "") + "</div>" +
-          '<div class="h-s"><span>' + esc(r.model) + "</span><span>" + esc(r.hm) + "</span></div></div>" +
+          '<div class="h-s">' + (r.promptLabel ? "<span>" + esc(r.promptLabel) + "</span>" : "") +
+            "<span>" + esc(r.model) + "</span><span>" + esc(r.hm) + "</span></div></div>" +
         '<div class="res-acts">' +
           '<button class="res-act" data-hact="copy" data-hid="' + esc(r.id) + '">复制</button>' +
           '<button class="res-act danger" data-hact="del" data-hid="' + esc(r.id) + '">删除</button>' +
@@ -1459,7 +1472,9 @@
           '<div class="r-main"><div class="r-t">' + esc(r.name) +
             (r.type === "room" ? '<span class="tag-sess">群</span>' : "") +
             (r.task ? '<span class="tag-sess">定时</span>' : "") + "</div>" +
-            '<div class="r-s"><span>' + r.count + " 条</span><span>" + esc(r.range) + "</span><span>" + esc(r.model) + "</span><span>" + esc(r.hm) + "</span></div></div>" +
+            '<div class="r-s"><span>' + r.count + " 条</span><span>" + esc(r.range) + "</span>" +
+              (r.promptLabel ? "<span>" + esc(r.promptLabel) + "</span>" : "") +
+              "<span>" + esc(r.model) + "</span><span>" + esc(r.hm) + "</span></div></div>" +
           '<div class="res-acts">' +
             '<button class="res-act" data-hact="copy" data-hid="' + esc(r.id) + '">复制</button>' +
             '<button class="res-act danger" data-hact="del" data-hid="' + esc(r.id) + '">删除</button>' +
@@ -2319,14 +2334,23 @@
 
   var NUM_MARK = ["①", "②", "③", "④", "⑤", "⑥", "⑦", "⑧", "⑨", "⑩"];
 
-  function renderJsonSummary(o) {
+  /* 段落默认标题（= 信息过滤模板的标题）。
+     内置模板各自带一套 sections 覆盖它；自定义提示词、旧记录用默认。 */
+  var SEC_TITLES = {
+    conclusion: "一句话结论", groups: "重点内容", facts: "数字与事实",
+    actions: "可以尝试", tips: "实用小技巧", risks: "避坑", links: "高价值链接",
+  };
+
+  function renderJsonSummary(o, labels) {
+    var L = labels || {};
+    function T(k) { return String(L[k] || "").trim() || SEC_TITLES[k]; }
     var out = "";
 
     /* 一句话结论：每条独立一行，前面加 ①②③。
        原来是挤成一整段，编号混在句子里不好扫读。 */
     var concl = arr(o.conclusion);
     if (concl.length) {
-      out += '<div class="sec"><div class="sec-h">一句话结论</div><div class="concl">' +
+      out += '<div class="sec"><div class="sec-h">' + esc(T("conclusion")) + '</div><div class="concl">' +
         concl.map(function (t, i) {
           return '<div class="concl-row"><span class="concl-n">' +
             (NUM_MARK[i] || (i + 1) + ".") + '</span><span class="concl-t">' +
@@ -2337,7 +2361,7 @@
     // 重点内容：按事件分组，可折叠
     var groups = Array.isArray(o.groups) ? o.groups : [];
     if (groups.length) {
-      out += '<div class="sec"><div class="sec-h">重点内容</div>' +
+      out += '<div class="sec"><div class="sec-h">' + esc(T("groups")) + "</div>" +
         groups.map(function (g) { return groupHtml(g); }).join("") + "</div>";
     }
 
@@ -2351,15 +2375,15 @@
        分成两段会让同一个数字出现两次（facts 写"21 美元"、doubts 写
        "17.99 是否存在"），用户要来回对照。
        现在一段内先列确定的数据，未确认的跟在后面并标「存疑」。 */
-    out += factsSec(arr(o.facts), arr(o.doubts));
+    out += factsSec(arr(o.facts), arr(o.doubts), T("facts"));
     // 「机会与活动」已并入 actions（本质都是"可以做的事"，分两段必重复）
-    out += listSec("可以尝试", arr(o.actions), "actions");
-    out += listSec("实用小技巧", arr(o.tips), "tips");
-    out += listSec("避坑", arr(o.risks), "risks");
+    out += listSec(T("actions"), arr(o.actions), "actions");
+    out += listSec(T("tips"), arr(o.tips), "tips");
+    out += listSec(T("risks"), arr(o.risks), "risks");
 
     var links = Array.isArray(o.links) ? o.links.filter(function (x) { return x && x.url; }) : [];
     if (links.length) {
-      out += '<div class="sec"><div class="sec-h">高价值链接</div><div class="linklist">' +
+      out += '<div class="sec"><div class="sec-h">' + esc(T("links")) + '</div><div class="linklist">' +
         links.map(function (l) {
           return '<div class="linkrow"><a class="lk" href="' + esc(l.url) + '" target="_blank" rel="noreferrer">' +
             esc(l.url) + "</a>" + (l.what ? '<span class="lkw">' + esc(l.what) + "</span>" : "") + "</div>";
@@ -2377,7 +2401,7 @@
      有 doubt 的，把 [存疑：…] 内联跟在数字后面 —— 这样读者看一行就知道
      「这个数是多少、哪里还没确认」，不用再跳到别处对照。
      挂不到具体数字上的争议仍走 doubts，跟在列表末尾。 */
-  function factsSec(facts, doubts) {
+  function factsSec(facts, doubts, title) {
     if (!facts.length && !doubts.length) return "";
     var li = facts.map(function (f) {
       var text, doubt;
@@ -2396,7 +2420,7 @@
     li += doubts.map(function (t) {
       return '<li class="doubt-only"><span class="dtag">存疑</span>' + esc(t) + "</li>";
     }).join("");
-    return '<div class="sec"><div class="sec-h">数字与事实</div>' +
+    return '<div class="sec"><div class="sec-h">' + esc(title || SEC_TITLES.facts) + "</div>" +
       '<ul class="plain facts">' + li + "</ul></div>";
   }
 
@@ -2699,15 +2723,15 @@
     return '<p class="md-p">' + b.lines.map(mdInline).join("<br>") + "</p>";
   }
 
-  function normBody(text) {
+  function normBody(text, labels) {
     var src = String(text || "").trim();
     if (!src) return "";
 
     /* ① 首选：结构化 JSON。字段齐全时能渲染成卡片（带引文分层）。
        这是效果最好的路径，三个内置模板都走这条。 */
     var obj = parseSummaryJson(src);
-    if (obj && obj.__raw) return normBody(obj.__raw);
-    if (obj) return renderJsonSummary(obj);
+    if (obj && obj.__raw) return normBody(obj.__raw, labels);
+    if (obj) return renderJsonSummary(obj, labels);
 
     /* ② 旧版 HTML 片段：早期结果直接存了渲染好的 HTML，原样返回。
        不能重新解析，否则会把已渲染的结构搅乱。 */
@@ -2850,6 +2874,8 @@
         var got = await Promise.all([loadGroupCfg(st.current), pmRefreshItems()]);
         gc = got[0];
       }
+      // 和 buildPromptText 取的是同一个模板；归档时按它的段落标题渲染
+      var pitem = effectivePromptItem(st.current);
       var built = await buildPayload();
       if (!built.items.length) { toast("过滤后没有可发送的内容"); return; }
 
@@ -2894,7 +2920,7 @@
         if (i >= plain.length) {
           clearInterval(st.genTimer);
           st.genTimer = null;
-          archiveResult(built, plain, usedModel);
+          archiveResult(built, plain, usedModel, pitem);
           // 打字机跑完才算真正结束，这时再解锁
           st.generating = false;
           setGenBtnBusy(false);
@@ -2948,7 +2974,9 @@
       "待确认\n当前为本地降级结果，未调用任何模型。";
   }
 
-  function archiveResult(built, plain, usedModel) {
+  function archiveResult(built, plain, usedModel, pitem) {
+    // 记下生成时用的模板和它的段落标题：之后换模板、改标题，旧记录都按当时的显示
+    var labels = (pitem && pitem.sections) || {};
     var s = sessionById(st.current);
     var r = st.range[st.current];
     // 记实际调用的模型（接口返回值）。原来读的 #cfModel 控件早已不存在，永远是「未配置」
@@ -2964,7 +2992,10 @@
       model: model,
       range: r ? rangeLabel(r) : "手动选择",
       task: "",
-      body: normBody(plain)
+      promptId: pitem ? pitem.id : "",
+      promptLabel: pitem ? promptName(pitem.label) : "",
+      labels: labels,
+      body: normBody(plain, labels)
     };
     st.results.unshift(rec);
     st.currentResult[st.current] = rec.id;
@@ -2989,7 +3020,14 @@
       var rr = await fetch("/api/results", { cache: "no-store" });
       if (rr.ok) {
         var rd = await rr.json();
-        if (rd && Array.isArray(rd.items)) st.results = rd.items;
+        if (rd && Array.isArray(rd.items)) {
+          /* 定时任务在后端生成，body 存的是模型原文（JSON / Markdown），
+             界面直接 innerHTML 会露出原始 JSON，这里按记录里的标题渲染一次 */
+          rd.items.forEach(function (r) {
+            if (r && r.body && !/^\s*</.test(r.body)) r.body = normBody(r.body, r.labels);
+          });
+          st.results = rd.items;
+        }
       }
     } catch (e) { /* 接口不可用就用空列表 */ }
     try {
@@ -3686,11 +3724,11 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
   /* ---------- 第一步：把各种形态的正文统一成段落列表 ---------- */
 
   /* 正文转 DOM。定时任务存的是模型原文，先走一遍界面同款渲染。 */
-  function exportSource(body) {
+  function exportSource(body, labels) {
     var src = String(body || "").trim();
     var box = document.createElement("div");
     box.innerHTML = /^</.test(src) ? src
-      : (parseSummaryJson(src) ? normBody(src) : (legacyText(src) || normBody(src)));
+      : (parseSummaryJson(src) ? normBody(src, labels) : (legacyText(src) || normBody(src, labels)));
     // 外面只包了一层无类名的 div：剥掉，否则整篇会被当成一个无标题段
     for (;;) {
       var kids = Array.prototype.filter.call(box.childNodes, function (n) {
@@ -3811,16 +3849,16 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
 
   /* 把纯文字再解析一次，认不出结构返回 null（保持原样显示）。
      典型：早期结果把 {"type":"json_object","content":…} 整串当正文存了。 */
-  function reparseText(text) {
+  function reparseText(text, labels) {
     var t = String(text || "").trim();
     if (!t) return null;
     var obj = parseSummaryJson(t);
     if (obj && obj.__raw) {
-      return reparseText(obj.__raw) || obj.__raw.split(/\n{2,}/).map(function (p) {
+      return reparseText(obj.__raw, labels) || obj.__raw.split(/\n{2,}/).map(function (p) {
         return "<p>" + esc(p.trim()).replace(/\n/g, "<br>") + "</p>";
       }).join("");
     }
-    if (obj) return renderJsonSummary(obj);
+    if (obj) return renderJsonSummary(obj, labels);
     var lg = legacyText(t);
     if (lg) return lg;
     if (/^#{1,6}\s/m.test(t)) return mdRender(t);
@@ -3830,7 +3868,7 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
 
   /* 按标题切段。认三种标题：.sec-h（JSON）、.blk-head（Markdown）、<h1>~<h6>（早期）。
      标题之前的内容归入一个无标题段（导言）；中间的无标题块并入上一段。 */
-  function splitSections(box, depth) {
+  function splitSections(box, depth, labels) {
     var out = [], cur = null;
     function start(title) { cur = { title: title, nodes: [] }; out.push(cur); }
     function add(n) { if (!cur) start(""); cur.nodes.push(n); }
@@ -3856,11 +3894,11 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
     var res = [];
     out.forEach(function (s) {
       if (!depth && textOnly(s.nodes)) {
-        var html = reparseText(nodesText(s.nodes));
+        var html = reparseText(nodesText(s.nodes), labels);
         if (html) {
           var b = document.createElement("div");
           b.innerHTML = html;
-          var subs = splitSections(b, 1);
+          var subs = splitSections(b, 1, labels);
           if (subs.length) {
             if (!subs[0].title) subs[0].title = s.title;
             res.push.apply(res, subs);
@@ -3935,8 +3973,8 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
     return 0;
   }
 
-  function exportSections(body) {
-    return splitSections(exportSource(body), 0).map(function (s) {
+  function exportSections(body, labels) {
+    return splitSections(exportSource(body, labels), 0, labels).map(function (s) {
       var c = document.createElement("div");
       s.nodes.forEach(function (n) { c.appendChild(n); });
       tidyExport(c);
@@ -3951,13 +3989,14 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
     var date = rec.date || "";
     var hm = rec.hm || "";
     var when = (date + " " + hm).trim();
-    var secs = exportSections(rec.body);
+    var secs = exportSections(rec.body, rec.labels);
     var intro = secs.length && !secs[0].title ? secs.shift() : null;
 
     var meta = [];
     if (when) meta.push(when);
     if (rec.range) meta.push("范围 " + rec.range);
     if (rec.task) meta.push(rec.task);
+    if (rec.promptLabel) meta.push("模板 " + rec.promptLabel);
     if (rec.model) meta.push(rec.model);
 
     var stats = "";

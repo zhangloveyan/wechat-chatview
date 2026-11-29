@@ -231,13 +231,26 @@ PROMPT_CLIENT = (
 # 用户的修改存在 config/prompts.json 的 overrides 里，按 key 覆盖，
 # 这样升级换了措辞，用户也能拿到新版；用户改过的内容也不会被冲掉。
 # 具体合并逻辑见 backend/prompts.py。
+# sections：各 JSON 字段在页面上显示的段落标题。
+# 三个模板输出同一套字段名，但含义不同（同样是 actions，信息过滤里是「可以尝试」，
+# 要事追踪里是「谁欠谁」）。标题写死成一套时，换模板后页面看起来没变化。
+# 前端按生成时用的模板取标题，并存进总结记录，之后改模板不影响旧记录。
 PROMPT_PRESETS = [
     {"key": "filter",  "label": "信息过滤（推荐）",
-     "desc": "从几百条里挑出必须知道的和要你做的", "text": PROMPT_FILTER},
+     "desc": "从几百条里挑出必须知道的和要你做的", "text": PROMPT_FILTER,
+     "sections": {"conclusion": "一句话结论", "groups": "重点内容", "facts": "数字与事实",
+                  "actions": "可以尝试", "tips": "实用小技巧", "risks": "避坑",
+                  "links": "高价值链接"}},
     {"key": "minutes", "label": "要事追踪",
-     "desc": "谁答应了什么、谁在卡谁、我该做什么", "text": PROMPT_MINUTES},
+     "desc": "谁答应了什么、谁在卡谁、我该做什么", "text": PROMPT_MINUTES,
+     "sections": {"conclusion": "最近进展", "groups": "各事项状态", "facts": "时间节点与数字",
+                  "actions": "待跟进", "tips": "可照做的方法", "risks": "卡住的事",
+                  "links": "相关链接"}},
     {"key": "client",  "label": "商机与待回",
-     "desc": "谁问了价、谁在等我回、有没有丢单信号", "text": PROMPT_CLIENT},
+     "desc": "谁问了价、谁在等我回、有没有丢单信号", "text": PROMPT_CLIENT,
+     "sections": {"conclusion": "客户现状", "groups": "客户与议题", "facts": "报价与条件",
+                  "actions": "待回复与跟进", "tips": "话术与情报", "risks": "丢单信号",
+                  "links": "资料与链接"}},
 ]
 
 # 语义别名：prompts.py 里用这个名字，读代码时更清楚

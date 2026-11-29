@@ -1510,14 +1510,22 @@ def model_cfg(mid: str) -> dict | None:
     }
 
 
-def resolve_template(cfg: dict) -> str:
-    """按生效配置里的 promptId 取提示词正文。取不到就退回内置第一个。"""
+def prompt_name(label: str) -> str:
+    """模板显示名：去掉「（推荐）」这类列表里才需要的后缀。前端 promptName 同一规则。"""
+    return re.sub(r"[（(][^）)]*[）)]\s*$", "", label or "").strip()
+
+
+def resolve_prompt(cfg: dict) -> dict:
+    """按生效配置里的 promptId 取提示词条目 {id, text, sections}。取不到就退回内置第一个。"""
     merged = prompts_store.list_all(ai.BUILTIN_PROMPTS)
     pid = cfg.get("promptId") or merged.get("selected") or ""
     for it in merged["items"]:
         if it["id"] == pid:
-            return it["text"]
-    return ai.PROMPT_FILTER
+            return it
+    b = ai.BUILTIN_PROMPTS[0]
+    return {"id": b["key"], "label": b["label"], "text": b["text"],
+            "sections": dict(b.get("sections") or {})}
+
 
 
 def build_prompt(session_name: str, items: list[dict], template: str) -> str:
@@ -1597,7 +1605,9 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         if not items:
             return True, f"过滤后没有剩余消息（丢掉 {sum(dropped.values())} 条），跳过"
 
-        tpl = task.get("prompt") or resolve_template(eff)
+        # 任务自带提示词时没有对应模板，段落标题用默认
+        picked = {"id": "", "sections": {}} if task.get("prompt") else resolve_prompt(eff)
+        tpl = task.get("prompt") or picked["text"]
         prompt = build_prompt(name, items, tpl)
         # 用群配置指定的模型（如果和当前全局不同）
         run_cfg = model_cfg(eff.get("modelId") or "")
@@ -1613,6 +1623,8 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
             "count": len(items), "model": got["model"],
             "range": task.get("range") or "今日",
             "task": task.get("name") or "定时任务",
+            "promptId": picked["id"], "labels": picked.get("sections") or {},
+            "promptLabel": prompt_name(picked.get("label") or ("任务自定义" if task.get("prompt") else "")),
             "body": extract_summary(got["text"]),
         }
         _store.add_result(rec)
