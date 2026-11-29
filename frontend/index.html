@@ -404,73 +404,73 @@
               </section>
 
               <section class="pane" id="pane-model" hidden>
-                <h2 class="set-h">大模型</h2>
-                <p class="set-sub">保存在本机 config/ai_config.json，所有群共用这一套配置</p>
-
-                <!-- 当前状态：一眼看清"现在用的是哪个模型、密钥存了没、上次测试通不通"。
-                     比让用户自己去下面几个输入框里翻要快。 -->
-                <div class="model-state" id="modelState">
-                  <span class="ms-dot"></span>
-                  <div class="ms-main">
-                    <div class="ms-k" id="msTitle">当前已配置</div>
-                    <div class="ms-v" id="msModel">—</div>
-                  </div>
-                  <div class="ms-side">
-                    <span id="msHost">—</span>
-                    <span id="msKey">—</span>
-                  </div>
+                <div class="pm-head">
+                  <h2 class="set-h">大模型</h2>
+                  <span class="pm-sub">所有群共用这一套 · 存在 config/ai_config.json</span>
+                  <span class="pm-state" id="mmState">已连接</span>
                 </div>
 
-                <div class="set-sec">
-                  <div class="srow">
-                    <div class="srow-main">
-                      <div class="srow-label">服务商</div>
-                      <div class="srow-desc">选一个会自动填好下面的地址和模型名</div>
+                <div class="pm-wrap">
+                  <!-- 左：模型列表。没有内置模板，全部用户自建 -->
+                  <div class="pm-side">
+                    <div class="pm-side-h">
+                      <span>模型</span>
+                      <button class="pm-new" id="mmNew" type="button">+ 新增</button>
                     </div>
-                    <div class="srow-ctl">
-                      <select class="inp w180" id="cfProvider">
-                        <option value="deepseek">DeepSeek</option>
-                        <option value="zhipu">智谱 GLM</option>
-                        <option value="kimi">Kimi (Moonshot)</option>
-                        <option value="openai">OpenAI 兼容</option>
-                        <option value="ollama">Ollama 本地</option>
-                      </select>
-                    </div>
+                    <div class="pm-cards" id="mmCards"></div>
                   </div>
-                  <div class="srow">
-                    <div class="srow-main">
-                      <div class="srow-label">Base URL</div>
-                      <div class="srow-desc">接口地址，需兼容 /chat/completions</div>
+
+                  <!-- 右：编辑当前选中的模型 -->
+                  <div class="pm-main">
+                    <div class="pm-main-h">
+                      <span id="mmEditTitle">编辑</span>
+                      <span class="pm-count" id="mmStatus"></span>
                     </div>
-                    <div class="srow-ctl"><input class="inp" style="width:300px" id="cfBase"></div>
-                  </div>
-                  <div class="srow">
-                    <div class="srow-main">
-                      <div class="srow-label">API Key</div>
-                      <div class="srow-desc">留空表示不修改已保存的密钥</div>
+
+                    <div class="mm-form">
+                      <label class="mm-row">
+                        <span class="mm-k">名称</span>
+                        <input class="inp" id="mmName" placeholder="自己起个好认的名字">
+                      </label>
+                      <label class="mm-row">
+                        <span class="mm-k">服务商</span>
+                        <select class="inp" id="mmProvider">
+                          <option value="custom">自定义</option>
+                          <option value="deepseek">DeepSeek</option>
+                          <option value="zhipu">智谱 GLM</option>
+                          <option value="kimi">Kimi (Moonshot)</option>
+                          <option value="openai">OpenAI 兼容</option>
+                          <option value="ollama">Ollama 本地</option>
+                        </select>
+                      </label>
+                      <label class="mm-row">
+                        <span class="mm-k">Base URL</span>
+                        <input class="inp" id="mmBase" placeholder="https://…/v1">
+                      </label>
+                      <label class="mm-row">
+                        <span class="mm-k">API Key</span>
+                        <input class="inp" id="mmKey" type="password" placeholder="sk-...">
+                      </label>
+                      <label class="mm-row">
+                        <span class="mm-k">模型名</span>
+                        <input class="inp" id="mmModel" placeholder="服务商文档里的准确名称">
+                      </label>
+                      <label class="mm-row">
+                        <span class="mm-k">温度</span>
+                        <span class="mm-temp">
+                          <input type="range" id="mmTemp" min="0" max="1" step="0.1" value="0.3">
+                          <b id="mmTempV">0.3</b>
+                        </span>
+                      </label>
                     </div>
-                    <div class="srow-ctl"><input class="inp" style="width:300px" id="cfKey" type="password" placeholder="sk-..."></div>
-                  </div>
-                  <div class="srow">
-                    <div class="srow-main">
-                      <div class="srow-label">模型</div>
-                      <div class="srow-desc">要填服务商文档里的准确名称</div>
+
+                    <div class="pm-foot">
+                      <span class="pm-src" id="mmHint"></span>
+                      <div class="pm-acts">
+                        <button class="btn" id="mmTest">测试连通</button>
+                        <button class="btn primary" id="mmSave">保存</button>
+                      </div>
                     </div>
-                    <div class="srow-ctl"><input class="inp" style="width:300px" id="cfModel"></div>
-                  </div>
-                  <div class="srow">
-                    <div class="srow-main">
-                      <div class="srow-label">温度</div>
-                      <div class="srow-desc">越低越稳定，越高越发散。总结建议 0.3 左右</div>
-                    </div>
-                    <div class="srow-ctl">
-                      <input type="range" id="cfTemp" min="0" max="1" step="0.1" value="0.3" style="width:150px">
-                      <span class="srow-val" id="cfTempV">0.3</span>
-                    </div>
-                  </div>
-                  <div class="srow-acts">
-                    <button class="btn" id="testBtn">测试连通</button>
-                    <button class="btn primary" id="saveCfg">保存</button>
                   </div>
                 </div>
               </section>

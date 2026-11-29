@@ -969,3 +969,23 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .pm-card:hover .pm-del{opacity:1}
 .pm-del:hover{background:var(--unread);color:#fff}
 .pm-card{position:relative}
+
+/* ================= 大模型页 =================
+   和提示词页同一套骨架（pm-wrap / pm-side / pm-main），
+   只是右边不是文本框而是表单行。 */
+.mm-form{display:flex;flex-direction:column;gap:12px;margin-bottom:14px}
+.mm-row{display:flex;align-items:center;gap:12px}
+.mm-k{flex:0 0 72px;font-size:var(--fs-xs);color:var(--text-2);text-align:right;line-height:1.4}
+.mm-row .inp{flex:1;min-width:0;height:32px;background:var(--card)}
+.mm-temp{flex:1;display:flex;align-items:center;gap:10px}
+.mm-temp input[type=range]{flex:1;min-width:0}
+.mm-temp b{font-size:var(--fs-sm);color:var(--text-2);font-weight:400;
+  font-variant-numeric:tabular-nums;min-width:26px}
+
+/* 卡片上的测试结果小标 */
+.mm-test{font-size:var(--fs-2xs);font-weight:400;padding:0 5px;border-radius:3px;
+  line-height:15px;margin-left:6px}
+.mm-test.ok{color:#05864a;background:rgba(7,193,96,.12)}
+.mm-test.bad{color:#a32d2d;background:rgba(226,75,74,.12)}
+[data-theme="dark"] .mm-test.ok{color:#4bd68e}
+[data-theme="dark"] .mm-test.bad{color:#ff8a8a}

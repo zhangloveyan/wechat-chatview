@@ -37,6 +37,7 @@ from fastapi.staticfiles import StaticFiles
 from starlette.middleware.trustedhost import TrustedHostMiddleware
 
 import ai
+import models
 import prompts as prompts_store
 import store
 from logging_setup import Logger, RequestLogger
@@ -1724,6 +1725,55 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         # 只回 hasKey，绝不回明文密钥
         return JSONResponse(ai.public_config(), headers=PRIVATE_HEADERS)
 
+    # ---------- 模型库 ----------
+    @app.get("/api/models")
+    def models_list():
+        return JSONResponse(models.public_view(), headers=PRIVATE_HEADERS)
+
+    @app.post("/api/models/select")
+    def models_select(payload: dict):
+        mid = (payload or {}).get("id")
+        if not isinstance(mid, str) or not mid:
+            raise HTTPException(400, "缺少 id")
+        try:
+            return JSONResponse(models.select(mid), headers=PRIVATE_HEADERS)
+        except ValueError as exc:
+            raise HTTPException(404, str(exc)) from None
+
+    @app.post("/api/models/create")
+    def models_create(payload: dict):
+        p = payload or {}
+        try:
+            return JSONResponse(models.create(
+                name=p.get("name", ""), provider=p.get("provider", "custom"),
+                base_url=p.get("baseUrl", ""), api_key=p.get("apiKey", ""),
+                model=p.get("model", ""),
+                temperature=p.get("temperature", models.DEFAULT_TEMPERATURE),
+            ), headers=PRIVATE_HEADERS)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.post("/api/models/update")
+    def models_update(payload: dict):
+        p = payload or {}
+        mid = p.get("id")
+        if not isinstance(mid, str) or not mid:
+            raise HTTPException(400, "缺少 id")
+        try:
+            return JSONResponse(models.update(mid, p), headers=PRIVATE_HEADERS)
+        except (ValueError, OSError) as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.post("/api/models/delete")
+    def models_delete(payload: dict):
+        mid = (payload or {}).get("id")
+        if not isinstance(mid, str) or not mid:
+            raise HTTPException(400, "缺少 id")
+        try:
+            return JSONResponse(models.delete(mid), headers=PRIVATE_HEADERS)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
     # ---------- 提示词库 ----------
     @app.get("/api/prompts")
     def prompts_list():
@@ -1812,9 +1862,11 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         return JSONResponse(saved, headers=PRIVATE_HEADERS)
 
     @app.post("/api/ai/test")
-    def ai_test():
+    def ai_test(payload: dict | None = None):
+        # 可指定测哪个模型；不传就测当前选中的
+        mid = (payload or {}).get("id") if isinstance(payload, dict) else None
         try:
-            return JSONResponse(ai.test_connection(), headers=PRIVATE_HEADERS)
+            return JSONResponse(ai.test_connection(mid), headers=PRIVATE_HEADERS)
         except ai.AIError as exc:
             return JSONResponse({"ok": False, "code": exc.code, "message": exc.message},
                                 status_code=exc.status, headers=PRIVATE_HEADERS)

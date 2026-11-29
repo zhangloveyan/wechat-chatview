@@ -1054,7 +1054,6 @@
     normBody: function (t) { return normBody(t); },
     renderGroups: function (lines) { return renderGroups(lines); },
     gcfg: function () { return gcfg(); },
-    presets: function () { return PRESETS; },
     uiDefaults: function () { return st.uiDefaults; },
   };
 
@@ -1590,6 +1589,202 @@
     } catch (e) { toast("删除失败：" + e.message); }
   }
 
+  /* ================= 模型库 =================
+     和提示词页同一套结构：左列表 + 右编辑。
+     区别是没有内置模板，全部用户自建；选中用 selected 一个值表示。 */
+  var mmState = { selected: "", models: [], presets: {} };
+
+  async function mmFetch(path, body) {
+    var opt = body === undefined ? { cache: "no-store" } : {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+    };
+    var resp = await fetch(path, opt);
+    if (!resp.ok) {
+      var msg = "HTTP " + resp.status;
+      try { var d = await resp.json(); msg = d.detail || d.message || msg; } catch (e) {}
+      throw new Error(msg);
+    }
+    return resp.json();
+  }
+
+  function mmApply(data) {
+    if (!data || !Array.isArray(data.models)) return;
+    mmState = data;
+    mmRenderCards();
+    mmFillForm();
+    mmSync();
+  }
+
+  function mmRenderCards() {
+    var box = $("mmCards");
+    if (!box) return;
+    if (!mmState.models.length) {
+      box.innerHTML = '<div class="empty-q">还没有模型，点右上角新增</div>';
+      return;
+    }
+    box.innerHTML = mmState.models.map(function (m) {
+      var host = (m.baseUrl || "").replace(/^https?:\/\//, "").replace(/\/.*$/, "");
+      var delayed = m.lastTest ? m.lastTest.at : "";
+      // 测试过就在卡片上标出来，不用点进去看
+      var badge = "";
+      if (m.lastTest) {
+        badge = m.lastTest.ok
+          ? '<span class="mm-test ok">✓ ' + m.lastTest.ms + "ms</span>"
+          : '<span class="mm-test bad">✕ 失败</span>';
+      }
+      return '<div class="pm-card" data-mid="' + esc(m.id) + '">' +
+        '<span class="pm-radio"><i></i></span>' +
+        '<div class="pm-body">' +
+          '<div class="pm-card-t">' + esc(m.name) + badge + "</div>" +
+          '<div class="pm-card-d">' + esc(host || "未填地址") + "</div>" +
+          '<div class="pm-card-p">' + esc(m.model || "未填模型名") +
+            " · 温度 " + m.temperature + "</div>" +
+        "</div>" +
+        '<button class="pm-del" data-md="' + esc(m.id) + '" title="删除">×</button>' +
+        "</div>";
+    }).join("");
+  }
+
+  function mmFillForm() {
+    var m = mmState.models.find(function (x) { return x.id === mmState.selected; });
+    if (!m) return;
+    $("mmEditTitle").textContent = "编辑：" + m.name;
+    $("mmName").value = m.name || "";
+    $("mmProvider").value = m.provider || "custom";
+    $("mmBase").value = m.baseUrl || "";
+    $("mmModel").value = m.model || "";
+    $("mmTemp").value = m.temperature;
+    $("mmTempV").textContent = m.temperature;
+    // 密钥不回明文，只给占位提示
+    $("mmKey").value = "";
+    $("mmKey").placeholder = m.hasKey ? "已保存（留空则不修改）" : "sk-...";
+  }
+
+  function mmSync() {
+    var m = mmState.models.find(function (x) { return x.id === mmState.selected; });
+    document.querySelectorAll("#mmCards .pm-card").forEach(function (c) {
+      var on = c.dataset.mid === mmState.selected;
+      c.classList.toggle("on", on);
+      var i = c.querySelector(".pm-radio i");
+      if (i) i.style.background = on ? "var(--accent)" : "";
+    });
+    var stEl = $("mmState");
+    if (stEl && m) {
+      var t = m.lastTest;
+      var ok = t && t.ok;
+      stEl.textContent = !t ? "未测试" : (ok ? "已连接" : "连接失败");
+      stEl.classList.toggle("dirty", !ok);
+    }
+    var hint = $("mmHint");
+    if (hint && m) {
+      hint.textContent = m.lastTest
+        ? "上次测试：" + m.lastTest.at + (m.lastTest.ok ? " 正常" : " 失败")
+        : "还没测试过这个模型";
+    }
+  }
+
+  async function mmLoad() {
+    try {
+      mmApply(await mmFetch("/api/models"));
+    } catch (e) {
+      var box = $("mmCards");
+      if (box) box.innerHTML = '<div class="empty-q">加载失败：' + esc(e.message) + "</div>";
+    }
+  }
+
+  async function mmSelect(mid) {
+    try {
+      mmApply(await mmFetch("/api/models/select", { id: mid }));
+    } catch (e) { toast("切换失败：" + e.message); }
+  }
+
+  function mmFormValues() {
+    return {
+      name: $("mmName").value.trim(),
+      provider: $("mmProvider").value,
+      baseUrl: $("mmBase").value.trim(),
+      apiKey: $("mmKey").value,
+      model: $("mmModel").value.trim(),
+      temperature: Number($("mmTemp").value),
+    };
+  }
+
+  async function mmSave() {
+    var v = mmFormValues();
+    if (!v.model) { toast("模型名不能为空"); return; }
+    try {
+      mmApply(await mmFetch("/api/models/update",
+        Object.assign({ id: mmState.selected }, v)));
+      toast("已保存");
+    } catch (e) { toast("保存失败：" + e.message); }
+  }
+
+  async function mmNew() {
+    var name = prompt("新模型的名字（例如：便宜中转 / 本地 Ollama）");
+    if (name === null) return;
+    try {
+      // 新建空模型，然后自动切过去 —— 建了就想用
+      var d = await mmFetch("/api/models/create", { name: name.trim() || "新模型" });
+      var created = d.models[d.models.length - 1];
+      mmApply(await mmFetch("/api/models/select", { id: created.id }));
+      toast("已新增，填好地址和密钥后点保存");
+      $("mmBase").focus();
+    } catch (e) { toast("新增失败：" + e.message); }
+  }
+
+  async function mmDelete(mid) {
+    var m = mmState.models.find(function (x) { return x.id === mid; });
+    if (!m) return;
+    if (mid === mmState.selected) { toast("这是正在用的模型，请先切到别的再删"); return; }
+    if (!confirm("删除「" + m.name + "」？删了就找不回来了。")) return;
+    try {
+      mmApply(await mmFetch("/api/models/delete", { id: mid }));
+      toast("已删除");
+    } catch (e) { toast("删除失败：" + e.message); }
+  }
+
+  async function mmTest() {
+    var btn = $("mmTest");
+    if (btn) { btn.disabled = true; btn.textContent = "测试中…"; }
+    try {
+      var d = await mmFetch("/api/ai/test", { id: mmState.selected });
+      toast("连接正常 · " + (d.model || "") + " · " + (d.ms || 0) + "ms");
+      mmApply(await mmFetch("/api/models"));
+    } catch (e) {
+      toast("连接失败：" + e.message);
+      try { mmApply(await mmFetch("/api/models")); } catch (e2) {}
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "测试连通"; }
+    }
+  }
+
+  function mmBind() {
+    var box = $("mmCards");
+    if (box) {
+      box.addEventListener("click", function (e) {
+        var del = e.target.closest("[data-md]");
+        if (del) { e.stopPropagation(); mmDelete(del.dataset.md); return; }
+        var card = e.target.closest("[data-mid]");
+        if (card) mmSelect(card.dataset.mid);
+      });
+    }
+    var np = $("mmNew"); if (np) np.addEventListener("click", mmNew);
+    var sp = $("mmSave"); if (sp) sp.addEventListener("click", mmSave);
+    var tp = $("mmTest"); if (tp) tp.addEventListener("click", mmTest);
+    var t = $("mmTemp");
+    if (t) t.addEventListener("input", function () { $("mmTempV").textContent = t.value; });
+    // 换服务商时自动填地址和模型名（用户改过就不覆盖）
+    var pv = $("mmProvider");
+    if (pv) pv.addEventListener("change", function () {
+      var p = mmState.presets[pv.value];
+      if (!p) return;
+      if (p.base && !$("mmBase").value.trim()) $("mmBase").value = p.base;
+      if (p.model && !$("mmModel").value.trim()) $("mmModel").value = p.model;
+    });
+  }
+
   function fillGlobalCfg() {
     var g = gcfg();
     $("gSys").checked = !!g.sys;
@@ -1602,6 +1797,7 @@
     $("gSchedRange").value = g.schedRange;
     syncWordsBox();
     pmLoadAll();            // 提示词页：从后端拉列表
+    mmLoad();               // 大模型页：从后端拉模型列表
     loadWechatInfo();
   }
 
@@ -2485,6 +2681,9 @@
     var gw = $("gWords");
     if (gw) gw.addEventListener("change", syncWordsBox);
 
+    // 大模型页（左列表 + 右编辑）
+    mmBind();
+
     /* 设置页左导航切换。一次绑定管所有项，不依赖 DOM 顺序。 */
     document.querySelectorAll(".set-nav-item").forEach(function (b) {
       b.addEventListener("click", function () {
@@ -2555,50 +2754,6 @@
     /* 全局设置 */
     $("gSchedRange").addEventListener("change", function () { gcfg().schedRange = this.value; });
     $("gSchedTime").addEventListener("change", function () { gcfg().schedTime = this.value; });
-    $("cfTemp").addEventListener("input", function () { $("cfTempV").textContent = this.value; });
-    $("cfProvider").addEventListener("change", applyPreset);
-    /* 测试连通：真的打后端 /api/ai/test（发一句最短的话验证 key/url/model）。
-       原来这里只弹了一句"需后端提供接口"——接口其实一直都有，
-       是前端占位没接上，等于功能缺失。 */
-    $("testBtn").addEventListener("click", async function () {
-      var btn = $("testBtn");
-      var old = btn.textContent;
-      btn.disabled = true;
-      btn.textContent = "测试中…";
-      try {
-        var resp = await fetch("/api/ai/test", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: "{}",
-        });
-        var d = await resp.json().catch(function () { return {}; });
-        if (resp.ok && d && d.ok) {
-          st.aiTestResult = { ok: true, ms: d.ms || 0 };
-          updateModelState(null);   // 把测试结果显示在状态卡片上
-          toast("连接正常 · " + (d.model || "") + " · " + (d.ms || 0) + "ms");
-        } else {
-          var why = (d && (d.message || d.code)) || ("HTTP " + resp.status);
-          st.aiTestResult = { ok: false, ms: 0 };
-          updateModelState(null);
-          toast("连接失败：" + why);
-        }
-      } catch (e) {
-        toast("连接失败：" + e.message);
-      } finally {
-        btn.disabled = false;
-        btn.textContent = old;
-      }
-    });
-    $("saveCfg").addEventListener("click", function () {
-      var g = gcfg();
-      g.sys = $("gSys").checked; g.noise = $("gNoise").checked;
-      g.words = $("gWords").checked; g.non = $("gNon").checked;
-      g.wordList = $("gWordsTa").value.split(/[\s,，\n]+/).filter(Boolean);
-      g.prompt = $("gPrompt").value;
-      persistGcfg();
-      saveAiConfig();
-      toast("全局设置已保存");
-    });
 
     /* 键盘 */
     document.addEventListener("keydown", function (e) {
@@ -2635,117 +2790,7 @@
   /* ================= 模型配置 ================= */
   /* 服务商预设由后端 /api/ai/config 下发（含 base 和 model）。
      前端只在"后端完全连不上"时用这一份最小兜底，避免白屏。
-     加服务商只改 backend/ai.py 的 PRESETS，前端不用动。 */
-  var PRESETS_FALLBACK = {
-    deepseek: { base: "https://api.deepseek.com/v1", model: "deepseek-chat" },
-  };
-  var PRESETS = PRESETS_FALLBACK;
-  function applyPreset() {
-    var p = PRESETS[$("cfProvider").value];
-    if (!p) return;
-    $("cfBase").value = p.base;
-    $("cfModel").value = p.model;
-    $("footModel").textContent = p.model;
-  }
-  /* 大模型状态卡片。三件事：哪个模型、密钥存没存、上次测试通不通。
-     测试结果存内存（st.aiTestResult），刷新后回到「未测试」——
-     存 localStorage 反而会让过期结果误导人。 */
-  function updateModelState(cfg) {
-    var box = $("modelState");
-    if (!box) return;
-    /* 注意：测试连通按钮调这里时传的是 null。
-       不能写成 (cfg && cfg.hasKey) —— cfg 为 null 时会得到 false，
-       于是明明存了密钥也显示「缺少密钥」（这就是之前的 bug）。
-       改成：有 cfg 就用 cfg 的值，没有就沿用上次已知的状态。 */
-    var model = (cfg && cfg.model) || $("cfModel").value || "";
-    var base = (cfg && cfg.baseUrl) || $("cfBase").value || "";
-    if (cfg && typeof cfg.hasKey === "boolean") st.aiHasKey = cfg.hasKey;
-    var hasKey = !!st.aiHasKey;
-
-    box.classList.remove("warn", "err");
-    $("msModel").textContent = model || "未配置模型";
-    $("msHost").textContent = base.replace(/^https?:\/\//, "").replace(/\/.*$/, "") || "—";
-    $("msKey").textContent = hasKey ? "密钥已保存" : "密钥未保存";
-
-    if (!model) {
-      box.classList.add("err");
-      $("msTitle").textContent = "尚未配置";
-      return;
-    }
-    if (!hasKey) {
-      box.classList.add("warn");
-      $("msTitle").textContent = "缺少密钥";
-      return;
-    }
-    var t = st.aiTestResult;
-    if (!t) {
-      $("msTitle").textContent = "当前已配置 · 未测试";
-    } else if (t.ok) {
-      $("msTitle").textContent = "当前已配置 · 连接正常 " + t.ms + "ms";
-      $("msKey").textContent = "密钥已保存";
-    } else {
-      box.classList.add("err");
-      $("msTitle").textContent = "当前已配置 · 上次测试失败";
-      $("msKey").textContent = "密钥已保存";
-    }
-  }
-
-  async function loadAiConfig() {
-    if (!snapshot) { applyPreset(); return; }
-    try {
-      var resp = await fetch("/api/ai/config", { cache: "no-store" });
-      if (!resp.ok) { applyPreset(); return; }
-      var d = await resp.json();
-      if (!d || typeof d !== "object") { applyPreset(); return; }
-
-      // 服务商表由后端下发；下发失败才退回前端兜底那一份
-      if (d.presets && typeof d.presets === "object" && Object.keys(d.presets).length) {
-        PRESETS = d.presets;
-      }
-      /* 顺序很重要：先把服务端保存的值填进输入框，最后才调 applyPreset。
-         原来是无条件先 applyPreset() 再异步取配置 —— 请求慢或失败时，
-         输入框会停在预设默认值上，用户会以为自己的配置丢了。 */
-      if (d.provider) $("cfProvider").value = d.provider;
-      if (typeof d.baseUrl === "string" && d.baseUrl) $("cfBase").value = d.baseUrl;
-      if (typeof d.model === "string" && d.model) {
-        $("cfModel").value = d.model;
-        $("footModel").textContent = d.model;
-      }
-      if (typeof d.temperature === "number") {
-        $("cfTemp").value = d.temperature;
-        $("cfTempV").textContent = d.temperature;
-      }
-      if (typeof d.hasKey === "boolean" && d.hasKey) $("cfKey").placeholder = "已保存（留空则不修改）";
-      // 只有服务端没给 base/model 时才用预设补齐
-      if (!$("cfBase").value) applyPreset();
-      updateModelState(d);
-    } catch (e) {
-      applyPreset();   // 接口失败，退回本地兜底，保证界面可用
-    }
-  }
-  async function saveAiConfig() {
-    if (!snapshot) { toast("演示模式不保存到服务端"); return; }
-    var body = {
-      provider: $("cfProvider").value,
-      baseUrl: $("cfBase").value,
-      model: $("cfModel").value,
-      temperature: Number($("cfTemp").value)
-    };
-    var key = $("cfKey").value;
-    if (key) body.apiKey = key;
-    try {
-      var resp = await fetch("/api/ai/config", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body)
-      });
-      if (!resp.ok) throw new Error("保存失败");
-      toast("模型配置已保存到服务端");
-    } catch (e) {
-      toast("保存失败：" + e.message);
-    }
-  }
-
+     加服务商只改 backend/models.py 的 PRESETS，前端不用动。 */
   /* ================= 导出 Markdown =================
      格式取向：能被 Obsidian / Typora / GitHub 直接渲染，也能丢给别的模型读。
      图片/语音/文件只写路径引用不嵌 base64——否则一个群几十张图就是几十 MB 的 md。
@@ -3093,10 +3138,10 @@
     }).catch(function () {}).then(function () {
       return loadPersisted();
     }).then(function () {
-      loadAiConfig();
+      mmLoad();
       return loadSessions();
     }).catch(function () {
-      loadAiConfig();
+      mmLoad();
       return loadSessions();
     }).then(function () {
       startPolling();

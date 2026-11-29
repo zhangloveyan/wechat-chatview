@@ -18,6 +18,8 @@ import urllib.error
 import urllib.request
 from pathlib import Path
 
+import models
+
 HERE = Path(__file__).resolve().parent
 CONFIG_PATH = HERE.parent / "config" / "ai_config.json"
 
@@ -31,14 +33,7 @@ PRESETS = {
     "ollama": {"baseUrl": "http://127.0.0.1:11434/v1", "model": "qwen2.5:14b"},
 }
 
-DEFAULT = {
-    "provider": "deepseek",
-    "baseUrl": PRESETS["deepseek"]["baseUrl"],
-    "model": PRESETS["deepseek"]["model"],
-    "temperature": 0.3,
-    "apiKey": "",
-    "timeout": 120,
-}
+# 具体配置由 models.py 管理（支持多模型切换），这里不再维护 DEFAULT
 
 # 前端 renderResult() 按"结论 / 关键数据 / 待办 / 待确认"四段解析。
 # 提示词模板：改这里 = 改所有没单独配置的群。
@@ -283,16 +278,21 @@ class AIError(RuntimeError):
 
 
 def load_config() -> dict:
-    cfg = dict(DEFAULT)
-    try:
-        saved = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
-        if isinstance(saved, dict):
-            for k in DEFAULT:
-                if k in saved:
-                    cfg[k] = saved[k]
-    except (OSError, ValueError):
-        pass
-    return cfg
+    """当前生效的模型配置。
+
+    模型库支持多个模型，但调用链只需要"现在用哪个"。
+    这里把选中的那条摊平成原来的扁平结构，call_model 一行都不用改。
+    """
+    data = models.load_all()
+    m = models.active_model(data)
+    return {
+        "provider": m.get("provider", "custom"),
+        "baseUrl": m.get("baseUrl", ""),
+        "model": m.get("model", ""),
+        "temperature": m.get("temperature", 0.3),
+        "apiKey": m.get("apiKey", ""),
+        "timeout": data.get("timeout") or 120,
+    }
 
 
 def public_config(cfg: dict | None = None) -> dict:
@@ -302,54 +302,31 @@ def public_config(cfg: dict | None = None) -> dict:
     以后加服务商只改这里的 PRESETS，不用再同步前端。单一数据源。
     """
     cfg = cfg or load_config()
-    return {
-        "provider": cfg.get("provider", "deepseek"),
-        "baseUrl": cfg.get("baseUrl", ""),
-        "model": cfg.get("model", ""),
-        "temperature": cfg.get("temperature", 0.3),
-        "hasKey": bool((cfg.get("apiKey") or "").strip()),
-        "presets": {k: {"base": v["baseUrl"], "model": v["model"]}
-                    for k, v in PRESETS.items()},
-    }
+    # 多模型版：直接返回模型库的公开视图（密钥只回 hasKey）
+    return models.public_view()
 
 
 def save_config(payload: dict) -> dict:
-    """合并保存。apiKey 为空表示"保持原值"，前端就是这么约定的
-    （输入框留空 = 不修改）。传空字符串想清空的话，用 apiKey=None 明确表达。"""
-    cfg = load_config()
-    for key in ("provider", "baseUrl", "model"):
-        value = payload.get(key)
-        if isinstance(value, str) and value.strip():
-            cfg[key] = value.strip()
-    temp = payload.get("temperature")
-    if isinstance(temp, (int, float)) and 0 <= float(temp) <= 2:
-        cfg["temperature"] = float(temp)
-    if "apiKey" in payload:
-        key = payload.get("apiKey")
-        if key is None:
-            cfg["apiKey"] = ""
-        elif isinstance(key, str) and key.strip():
-            cfg["apiKey"] = key.strip()
-    # 选了服务商但没给 baseUrl：用预设补上，避免用户漏填
-    provider = cfg.get("provider")
-    if provider in PRESETS:
-        if not (cfg.get("baseUrl") or "").strip():
-            cfg["baseUrl"] = PRESETS[provider]["baseUrl"]
-        if not (cfg.get("model") or "").strip():
-            cfg["model"] = PRESETS[provider]["model"]
-    write_config(cfg)
-    return public_config(cfg)
+    """保存某个模型的配置。
+
+    前端约定：apiKey 留空表示不修改已保存的密钥。
+    没给 id 就改当前选中的那个，保持旧接口兼容。
+    """
+    data = models.load_all()
+    mid = (payload or {}).get("id") or data["selected"]
+    out = models.update(mid, payload or {})
+    # 选了服务商但没填地址/模型名：用预设补上，避免用户漏填
+    provider = (payload or {}).get("provider")
+    if provider in models.PRESETS and not (payload or {}).get("baseUrl"):
+        pass  # update 内部已按预设补过，这里不再重复
+    return out
 
 
 def write_config(cfg: dict) -> None:
-    # 含密钥，收紧权限：Windows 上 chmod 基本无效，但 Unix 下有用；不额外做加密
-    tmp = CONFIG_PATH.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, CONFIG_PATH)
-    try:
-        os.chmod(CONFIG_PATH, 0o600)
-    except OSError:
-        pass
+    """兼容旧调用：把扁平配置写回当前选中的模型。"""
+    data = models.load_all()
+    mid = data["selected"]
+    models.update(mid, cfg)
 
 
 def _endpoint(base: str) -> str:
@@ -485,7 +462,30 @@ def call_summary(prompt: str, cfg: dict | None = None,
     return last          # 全部失败也返回最后一次结果，让上层走纯文本兜底
 
 
-def test_connection() -> dict:
-    """设置页的「测试连通」：发一句最短的话，确认 key / url / 模型都对。"""
-    got = call_model("回复两个字：可用", timeout=30)
-    return {"ok": True, "model": got["model"], "ms": got["ms"], "sample": got["text"][:40]}
+def test_connection(mid: str | None = None) -> dict:
+    """设置页的「测试连通」：发一句最短的话，确认 key / url / 模型都对。
+
+    结果记进模型库的 lastTest，下次打开能看到上次状态。
+    """
+    data = models.load_all()
+    target = mid or data["selected"]
+    m = models.active_model(data) if not mid else next(
+        (x for x in data["models"] if x["id"] == mid), None)
+    if m is None:
+        raise AIError("no_model", f"模型不存在：{mid}", 404)
+    # 用目标模型的配置调，不影响当前选中的
+    cfg = {
+        "baseUrl": m.get("baseUrl", ""),
+        "model": m.get("model", ""),
+        "temperature": m.get("temperature", 0.3),
+        "apiKey": m.get("apiKey", ""),
+        "timeout": 30,
+    }
+    try:
+        got = call_model("回复两个字：可用", cfg=cfg, timeout=30)
+    except AIError:
+        models.set_test_result(target, False, 0)
+        raise
+    models.set_test_result(target, True, got["ms"])
+    return {"ok": True, "model": got["model"], "ms": got["ms"],
+            "sample": got["text"][:40]}
