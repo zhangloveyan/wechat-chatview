@@ -1560,11 +1560,25 @@
     "编造记录里没出现的人名、数字、日期。",
   ].join("\n");
 
+  /* 展开内嵌输入行（和模型页同一套交互），不用浏览器 prompt 弹窗 */
+  function pmShowNew() {
+    var box = $("pmNewBox");
+    var input = $("pmNewName");
+    if (!box || !input) return;
+    box.hidden = false;
+    input.value = "";
+    input.focus();
+  }
+
+  function pmHideNew() {
+    var box = $("pmNewBox");
+    if (box) box.hidden = true;
+  }
+
   async function pmCreate() {
-    var label = prompt("新提示词的名字（例如：周报汇总）");
-    if (label === null) return;
-    label = label.trim();
-    if (!label) { toast("名字不能为空"); return; }
+    var input = $("pmNewName");
+    var label = (input ? input.value : "").trim();
+    if (!label) { if (input) input.focus(); return; }
     try {
       /* 预填骨架而不是空白。原因：输出必须是 JSON 才能走结构化渲染，
          但普通用户不知道要写"只输出 JSON 对象"这类约束，
@@ -1573,6 +1587,7 @@
       pmApply(await pmFetch("/api/prompts/create", {
         label: label, desc: "", text: PM_NEW_SKELETON,
       }));
+      pmHideNew();
       toast("已新建「" + label + "」，改「关注重点」后点保存");
       var t2 = $("gPrompt");
       if (t2) { t2.focus(); t2.setSelectionRange(0, 0); }
@@ -2756,7 +2771,18 @@
       var rp = $("resetPrompt");
       if (rp) rp.addEventListener("click", pmRestore);
       var np = $("pmNew");
-      if (np) np.addEventListener("click", pmCreate);
+      if (np) np.addEventListener("click", pmShowNew);
+      var pok = $("pmNewOk");
+      if (pok) pok.addEventListener("click", pmCreate);
+      var pcx = $("pmNewCancel");
+      if (pcx) pcx.addEventListener("click", pmHideNew);
+      var pinput = $("pmNewName");
+      if (pinput) {
+        pinput.addEventListener("keydown", function (e) {
+          if (e.key === "Enter") { e.preventDefault(); pmCreate(); }
+          if (e.key === "Escape") pmHideNew();
+        });
+      }
     })();
 
 

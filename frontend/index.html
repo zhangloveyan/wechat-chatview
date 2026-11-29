@@ -354,7 +354,29 @@
                   <div class="pm-side">
                     <div class="pm-side-h">
                       <span>提示词</span>
-                      <button class="pm-new" id="pmNew" type="button">+ 新建</button>
+                      <button class="pm-new" id="pmNew" type="button">
+                        <svg viewBox="0 0 24 24" width="11" height="11" fill="none"
+                             stroke="currentColor" stroke-width="2.2"><path d="M12 5v14M5 12h14"/></svg>
+                        新建
+                      </button>
+                    </div>
+                    <!-- 新建输入行：和内嵌输入一致，不用浏览器 prompt 弹窗 -->
+                    <div class="mm-newbox" id="pmNewBox" hidden>
+                      <input class="inp" id="pmNewName" placeholder="新提示词的名字" maxlength="30">
+                      <button class="mm-newok" id="pmNewOk" type="button" title="确认新建">
+                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none"
+                             stroke="currentColor" stroke-width="2.5"
+                             stroke-linecap="round" stroke-linejoin="round">
+                          <path d="M20 6L9 17l-5-5"/>
+                        </svg>
+                      </button>
+                      <button class="mm-newx" id="pmNewCancel" type="button" title="取消">
+                        <svg viewBox="0 0 24 24" width="13" height="13" fill="none"
+                             stroke="currentColor" stroke-width="2.5"
+                             stroke-linecap="round">
+                          <path d="M18 6L6 18M6 6l12 12"/>
+                        </svg>
+                      </button>
                     </div>
                     <div class="pm-cards" id="pmCards"></div>
                   </div>
