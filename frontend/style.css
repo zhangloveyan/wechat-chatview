@@ -297,13 +297,34 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .btn-primary:hover{filter:brightness(1.04)}
 .btn-primary:disabled{opacity:.45;box-shadow:none;cursor:not-allowed;filter:none}
 
-.res-sec{flex:0 0 auto;display:flex;flex-direction:column;border-top:1px solid var(--line);padding-top:9px;gap:7px}
-.res-head{display:flex;align-items:center;gap:6px;flex:0 0 auto}
+.res-sec{flex:0 0 auto;display:flex;flex-direction:column;border-top:1px solid var(--line);padding-top:9px}
 
-/* 结果卡片的标题行操作：复制 / 删除。
-   三处（最近一次结果、历史、汇总中心）共用，位置和样式保持一致。
-   折叠时也显示，不用展开就能直接复制或删掉。 */
-.res-acts{display:flex;gap:5px;align-items:center;flex:0 0 auto;margin-left:auto}
+/* ===== 总结记录卡片：最近一次结果、历史、汇总中心共用 =====
+   结构见 app.js 的 resultCard()。三处只有两种外观：
+     .rc         历史、汇总中心：带边框的卡片
+     .rc.rc-flat 最近一次结果：无边框，嵌在操作栏里
+   按钮（导出 / 删除）和展开收起都在标题行右侧，折叠时也可用。 */
+.rc{display:block;padding:11px 13px;border:1px solid var(--line);border-radius:10px;
+  background:var(--card);margin-bottom:6px;transition:border-color .12s,background .12s}
+.rc:hover,.rc.open{border-color:var(--accent-line)}
+.rc-flat,.rc-flat:hover,.rc-flat.open{padding:0;border:0;border-radius:0;background:none;margin:0}
+
+/* 按钮对齐标题首行：标题行高约 19px、按钮 26px，按钮上移 2px 与标题中线齐平 */
+.rc-head{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
+.rc-head .res-acts{margin-top:-2px}
+.rc-main{flex:1;min-width:0}
+.rc-title{font-size:var(--fs-md);font-weight:500;line-height:1.35;color:var(--text);
+  display:flex;align-items:center;gap:6px;flex-wrap:wrap}
+.rc-flat .rc-title{color:var(--text-2)}
+/* 标题、副标题单行，超出省略；悬停卡片也不换行，保持列表整齐 */
+.rc-title{flex-wrap:nowrap}
+.rc-ell{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rc-lead{font-size:var(--fs-sm);color:var(--text-2);margin-top:3px;line-height:1.45;
+  overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.rc-meta{font-size:var(--fs-2xs);color:var(--text-3);margin-top:3px;
+  display:flex;gap:4px 8px;flex-wrap:wrap;align-items:center}
+
+.res-acts{display:flex;gap:5px;align-items:center;flex:0 0 auto}
 .res-act{height:26px;padding:0 10px;border:1px solid var(--line);border-radius:7px;
   font-size:var(--fs-2xs);color:var(--text-2);background:var(--card);
   white-space:nowrap;transition:border-color .12s,color .12s,background .12s;
@@ -312,61 +333,35 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .res-act.danger:hover{border-color:#e24b4a;color:#c0392b;background:#fcebeb}
 [data-theme="dark"] .res-act.danger:hover{border-color:#e04b4b;color:#ff8a8a;background:rgba(224,75,75,.14)}
 
-.res-title{font-size:var(--fs-md);font-weight:500;color:var(--text-2);flex:1;min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.res-tog{font-size:var(--fs-xs);color:var(--text-3);display:inline-flex;align-items:center;gap:3px;padding:2px 4px;border-radius:5px;flex:0 0 auto}
-.res-tog:hover{background:var(--chip);color:var(--text-2)}
-.res-body{flex:0 0 auto;font-size:var(--fs-md);line-height:1.75;white-space:pre-wrap;word-break:break-word;padding-right:2px}
+.rc-tog{font-size:var(--fs-2xs);color:var(--text-3);flex:0 0 auto;margin-top:1px;
+  white-space:nowrap;display:inline-flex;align-items:center;gap:2px;padding:4px 6px;
+  border-radius:6px;transition:background .12s,color .12s}
+.rc-head:hover .rc-tog{background:var(--chip);color:var(--text-2)}
+
+/* 按钮在下的布局（历史）：标题最多两行，信息行一行（放不下时末项省略），按钮靠右单独一行 */
+.rc-below .rc-ell{white-space:normal;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;line-height:1.45}
+.rc-below .rc-meta{flex-wrap:nowrap;overflow:hidden}
+.rc-below .rc-meta span{flex:0 0 auto;white-space:nowrap}
+.rc-below .rc-meta span:last-child{flex:0 1 auto;min-width:0;overflow:hidden;text-overflow:ellipsis}
+.rc-foot{display:flex;align-items:center;justify-content:flex-end;gap:10px;margin-top:8px;cursor:pointer}
+.rc-foot:hover .rc-tog{background:var(--chip);color:var(--text-2)}
+
+.rc-body{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);cursor:default}
+.rc-flat .rc-body{border-top:0;padding-top:0}
+.res-body{font-size:var(--fs-md);line-height:1.75;white-space:pre-wrap;word-break:break-word;padding-right:2px}
 .res-body h4{margin:11px 0 5px;font-size:var(--fs-sm);color:var(--accent-ink);letter-spacing:.4px}
 .res-body h4:first-child{margin-top:0}
 .res-body ul{margin:0;padding-left:14px}
 .res-body li{margin:2px 0}
-.res-meta-line{font-size:var(--fs-xs);color:var(--text-3);flex:0 0 auto;margin-bottom:2px}
-.res-foot{display:flex;gap:6px;flex:0 0 auto}
-.ghost{height:30px;padding:0 10px;border:1px solid var(--line);border-radius:6px;font-size:var(--fs-xs);color:var(--text-2);background:var(--card)}
-.ghost:hover{border-color:var(--accent-line);color:var(--accent-ink)}
-.res-foot .ghost{flex:1}
 .empty{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:7px;color:var(--text-3);font-size:var(--fs-sm);text-align:center;line-height:1.7}
 
-/* 历史 / 汇总中心的卡片。
-   结构：左（标题+元信息）  右（复制 删除 展开）
-   关键点：整行垂直居中，按钮和标题在同一视觉中线上。
-   原来 align-items:flex-start 让按钮贴顶，标题有两行时看着就是歪的。 */
-.hitem,.ritem{display:block;padding:11px 13px;border:1px solid var(--line);border-radius:10px;
-  background:var(--card);margin-bottom:6px;transition:border-color .12s,background .12s}
-.hitem:hover,.ritem:hover{border-color:var(--accent-line)}
-.hitem.open,.ritem.open{border-color:var(--accent-line);background:var(--panel)}
+.ghost{height:30px;padding:0 10px;border:1px solid var(--line);border-radius:6px;font-size:var(--fs-xs);color:var(--text-2);background:var(--card)}
+.ghost:hover{border-color:var(--accent-line);color:var(--accent-ink)}
 
-/* 按钮对齐首行而不是整个文字块。
-   标题有两行（标题 + 元信息）时，若按整块居中，按钮会落在两行之间偏低，
-   看着像没对齐。改成 flex-start 后再给按钮加一点上边距，使它和标题的
-   视觉中线齐平（标题 14px 行高约 19px，按钮 26px，差 7px 取一半）。 */
-.hitem-top{display:flex;gap:10px;align-items:flex-start;cursor:pointer}
-.hitem-top .res-acts{margin-top:-2px}
-.hitem-top .h-x{margin-top:1px}
-.hitem .h-main{flex:1;min-width:0}
-.hitem .h-t{font-size:var(--fs-md);font-weight:500;line-height:1.35;
-  display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.hitem .h-s{font-size:var(--fs-2xs);color:var(--text-3);margin-top:3px;
-  display:flex;gap:8px;flex-wrap:wrap;align-items:center}
-
-/* 展开/收起：靠右，和按钮同一基线 */
-.hitem .h-x,.ritem .h-x{font-size:var(--fs-2xs);color:var(--text-3);flex:0 0 auto;
-  white-space:nowrap;display:inline-flex;align-items:center;gap:2px;padding:4px 6px;
-  border-radius:6px;transition:background .12s,color .12s}
-.hitem-top:hover .h-x,.ritem:hover .h-x{background:var(--chip);color:var(--text-2)}
-
-.h-expand{margin-top:10px;padding-top:10px;border-top:1px solid var(--line);
-  font-size:var(--fs-md);line-height:1.75;white-space:pre-wrap;word-break:break-word;cursor:default}
-.h-expand h4{margin:10px 0 4px;font-size:var(--fs-sm);color:var(--accent-ink);letter-spacing:.3px}
-.h-expand h4:first-child{margin-top:0}
-.h-expand ul{margin:0;padding-left:14px}
-.h-expand li{margin:2px 0}
-
-.hgroup{font-size:var(--fs-2xs);color:var(--text-3);letter-spacing:.3px;
+.rc-group{font-size:var(--fs-2xs);color:var(--text-3);letter-spacing:.3px;
   margin:12px 0 6px;display:flex;align-items:center;gap:8px}
-.hgroup:first-child{margin-top:0}
-.hgroup::after{content:"";flex:1;height:1px;background:var(--line)}
-.hgroup::after{content:"";flex:1;height:1px;background:var(--line)}
+.rc-group:first-child{margin-top:0}
+.rc-group::after{content:"";flex:1;height:1px;background:var(--line)}
 .tag-sess{font-size:var(--fs-2xs);border:1px solid var(--line-strong);border-radius:4px;padding:0 5px;line-height:15px;color:var(--text-3);font-weight:400;white-space:nowrap}
 
 /* 配置页 */
@@ -435,26 +430,6 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .sum-search{flex:1;min-width:160px;height:33px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--text);font-size:var(--fs-sm);padding:0 9px;outline:0}
 .sum-search:focus{border-color:var(--accent-line)}
 .sum-hint{font-size:var(--fs-2xs);color:var(--text-3);white-space:nowrap}
-
-.rgroup{font-size:var(--fs-2xs);color:var(--text-3);letter-spacing:.4px;margin:13px 0 5px;display:flex;align-items:center;gap:7px}
-.rgroup:first-child{margin-top:0}
-.rgroup::after{content:"";flex:1;height:1px;background:var(--line)}
-.ritem{display:block;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);margin-bottom:5px;transition:border-color .12s}
-.ritem:hover{border-color:var(--accent-line)}
-.ritem.open{border-color:var(--accent-line);background:var(--card)}
-.ritem .hitem-top{display:flex;gap:9px;align-items:flex-start;cursor:pointer}
-.ritem .h-expand{margin-top:9px;padding-top:9px;border-top:1px solid var(--line)}
-.ritem .h-expand .res-body{font-size:var(--fs-md);line-height:1.75;white-space:pre-wrap;word-break:break-word}
-.ritem .r-ico{width:24px;height:24px;border-radius:6px;background:var(--accent-soft);color:var(--accent-ink);display:grid;place-items:center;flex:0 0 24px}
-.ritem .r-main{flex:1;min-width:0}
-.ritem .r-t{font-size:var(--fs-sm);font-weight:500;display:flex;align-items:center;gap:5px;flex-wrap:wrap}
-.ritem .r-s{font-size:var(--fs-2xs);color:var(--text-3);margin-top:3px;display:flex;gap:7px;flex-wrap:wrap}
-.ritem .h-x{font-size:var(--fs-2xs);color:var(--text-3);flex:0 0 auto;white-space:nowrap}
-.r-detail{display:flex;flex-direction:column;gap:10px}
-.back-link{display:inline-flex;align-items:center;gap:4px;font-size:var(--fs-sm);color:var(--text-2);margin-bottom:2px;align-self:flex-start;padding:3px 5px;border-radius:5px}
-.back-link:hover{background:var(--chip);color:var(--accent-ink)}
-.r-doc{border:1px solid var(--line);border-radius:9px;background:var(--card);padding:14px 16px}
-.r-doc .res-body{font-size:var(--fs-sm)}
 
 .task{display:flex;align-items:flex-start;gap:10px;padding:10px 12px;border:1px solid var(--line);border-radius:8px;background:var(--card);margin-bottom:6px}
 .task .t-main{flex:1;min-width:0}

@@ -141,18 +141,8 @@
 
           <button class="btn-primary" id="genBtn" disabled>请先选择消息</button>
 
-          <div class="res-sec">
-            <div class="res-head">
-              <div class="res-title" id="resTitle">最近一次结果</div>
-              <div class="res-acts" id="resActs" hidden>
-                <button class="res-act" id="exportResBtn" title="把这份总结导出成 HTML 文件">导出</button>
-                <button class="res-act danger" id="delResBtn">删除</button>
-              </div>
-              <button class="res-tog" id="resTog"></button>
-            </div>
-            <div class="res-meta-line" id="resMeta" hidden></div>
-            <div class="res-body" id="resBody"></div>
-          </div>
+          <!-- 最近一次结果：由 app.js 的 resultCard 渲染，与历史、汇总中心共用 -->
+          <div class="res-sec" id="resArea"></div>
         </div>
 
         <div class="ops-body scrollable" id="histPane" hidden>

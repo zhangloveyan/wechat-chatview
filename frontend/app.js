@@ -1071,27 +1071,8 @@
     return list[0] || null;
   }
 
-  function stripTags(html) {
-    return String(html).replace(/<br\s*\/?>/gi, "\n").replace(/<\/li>/gi, "\n")
-      .replace(/<[^>]+>/g, "");
-  }
-
-  /* ================= 结果的复制 / 删除 =================
-     三处（最近一次结果、历史、汇总中心）共用这两个，行为才不会各走各的。 */
-
-  function copyResult(rid) {
-    var rec = st.results.find(function (r) { return r.id === rid; });
-    if (!rec) { toast("找不到这条结果"); return; }
-    var txt = stripTags(rec.body || "");
-    if (!txt) { toast("这条结果没有内容"); return; }
-    if (navigator.clipboard) {
-      navigator.clipboard.writeText(txt).then(
-        function () { toast("已复制"); },
-        function () { toast("复制失败"); });
-    } else {
-      toast("复制失败");
-    }
-  }
+  /* ================= 结果的删除 =================
+     历史、汇总中心共用（最近一次结果不提供删除）。 */
 
   /* 删除结果：先弹确认，确认后调 DELETE /api/results/{id}。
      后端接口早就有（store.delete_result），只是前端一直没接。 */
@@ -1172,6 +1153,7 @@
     if (!snapshot) {
       st.results = st.results.filter(function (r) { return r.id !== rid; });
       if (st.sumOpen === rid) st.sumOpen = null;
+      if (st.histOpen === rid) st.histOpen = null;
       renderResult(); renderHist(); renderSummary();
       toast("已删除（演示模式）");
       return;
@@ -1181,6 +1163,7 @@
       if (!resp.ok) throw new Error("HTTP " + resp.status);
       st.results = st.results.filter(function (r) { return r.id !== rid; });
       if (st.sumOpen === rid) st.sumOpen = null;
+      if (st.histOpen === rid) st.histOpen = null;
       // 清掉该会话的"当前结果"指针，否则「最近一次结果」还指向已删的那条
       Object.keys(st.currentResult).forEach(function (sid) {
         if (st.currentResult[sid] === rid) delete st.currentResult[sid];
@@ -1204,34 +1187,183 @@
     normBody: function (t) { return normBody(t); },
     mdRender: function (t) { return mdRender(t); },
     mdParse: function (t) { return mdParse(t); },
-    exportSummary: function () { return exportSummary(); },
+    exportSummary: function (rid) { return exportSummary(rid); },
     dlgPrompt: function (o) { return dlgPrompt(o); },
   };
 
+  /* ================= 总结记录：三处共用的卡片 =================
+     「最近一次结果」「历史」「汇总中心」展示的是同一种东西，
+     结构、按钮、信息行、展开逻辑都只在这里写一份；三处的差别全部放在 RESULT_AREAS 的配置里。
+     以后改样式、加按钮，只改这一处，三处自动一致。 */
+
+  /* 信息行：时间 · 条数 · 范围 · 模板 · 模型。三处字段和顺序完全一样。 */
+  function resultMeta(rec) {
+    return [
+      ((rec.date || "") + " " + (rec.hm || "")).trim(),
+      rec.count != null ? rec.count + " 条" : "",
+      rec.range || "",
+      rec.promptLabel || "",
+      rec.model || "",
+    ].filter(Boolean);
+  }
+
+  /* 一句话概括这条总结：取正文里按顺序出现的第一句内容，用作历史的标题、汇总中心的副标题。
+     去掉段落标题后逐行找，跳过早期格式里单独成行的小标题（「结论」「必须知道：」）；
+     早期把 {"type":"json_object","content":…} 整串存成正文的，解析后再取。
+     都取不到退回「时间 · 范围」。按记录缓存，不写回记录，避免随记录存到后端。 */
+  var leadCache = {};
+  var LEAD_HEAD = /^(一句话结论|结论|关键数据|待办|待确认|重点内容|总结|必须知道|需要我做|可以略过)[:：]?$/;
+
+  function leadFromText(text, depth) {
+    var lines = String(text || "").split(/\n/);
+    for (var i = 0; i < lines.length; i++) {
+      var t = lines[i].replace(/^[\s①②③④⑤⑥⑦⑧⑨⑩·•\-]+/, "").replace(/^\d+[.、)]\s+/, "").trim();
+      if (!t || LEAD_HEAD.test(t) || (t.length <= 12 && /[:：]$/.test(t))) continue;
+      if (t.charAt(0) === "{" && !depth) {
+        var obj = parseSummaryJson(lines.slice(i).join("\n"));
+        if (obj && obj.__raw) return leadFromText(obj.__raw, 1);
+        if (obj && arr(obj.conclusion).length) return leadFromText(arr(obj.conclusion)[0], 1);
+      }
+      return t.replace(/^(一句话结论|结论)[:：]\s*/, "");
+    }
+    return "";
+  }
+
+  function resultLead(rec) {
+    var body = String(rec.body || "");
+    var key = rec.id + ":" + body.length;
+    if (leadCache[key] != null) return leadCache[key];
+    var box = document.createElement("div");
+    box.innerHTML = body;
+    box.querySelectorAll(".sec-h, .blk-head, h1, h2, h3, h4, h5, h6, .grp-tog, .li-why, .dtag").forEach(function (n) { n.remove(); });
+    // 块级元素和换行转成换行符，textContent 才能按行切开
+    box.querySelectorAll("br").forEach(function (n) { n.replaceWith("\n"); });
+    box.querySelectorAll("p, div, li, section, blockquote").forEach(function (n) { n.append("\n"); });
+    var text = leadFromText(box.textContent, 0) ||
+      ((rec.hm || "") + " · " + (rec.range || "总结")).replace(/^ · /, "");
+    leadCache[key] = text;
+    return text;
+  }
+
+  /* 一张记录卡片。
+     rec 为空时是空状态（只有标题，正文放 extra.empty）；
+     extra.stream 不为空时是生成中（打字机文本，没有按钮）。 */
+  function resultCard(rec, area, extra) {
+    var x = extra || {};
+    var streaming = x.stream != null;
+    var open = area.isOpen(rec);
+    var meta = streaming ? ["生成中 · 正在整理 " + selSet().size + " 条"] : (rec ? resultMeta(rec) : []);
+    var acts = "";
+    if (rec && !streaming) {
+      acts = '<div class="res-acts">' +
+        '<button class="res-act" data-ract="export" title="把这份总结导出成 HTML 文件">导出</button>' +
+        (area.canDelete ? '<button class="res-act danger" data-ract="del">删除</button>' : "") +
+        "</div>";
+    }
+    var body = "";
+    if (open) {
+      body = streaming ? esc(x.stream) : (rec ? (rec.body || "") : (x.empty || ""));
+      body = '<div class="rc-body res-body">' + body + "</div>";
+    }
+    // 按钮和展开收起：默认在标题行右侧；actsBelow 时单独放一行，标题能用满整行宽度
+    var ctrl = acts + '<span class="rc-tog">' + (open ? "收起 ▴" : "展开 ▾") + "</span>";
+    return '<div class="rc' + (open ? " open" : "") + (area.flat ? " rc-flat" : "") +
+      (area.actsBelow ? " rc-below" : "") + '"' +
+      (rec ? ' data-rid="' + esc(rec.id) + '"' : "") + ">" +
+      '<div class="rc-head">' +
+        '<div class="rc-main">' +
+          '<div class="rc-title">' + area.title(rec) + "</div>" +
+          (rec && area.lead && !streaming ? '<div class="rc-lead">' + esc(resultLead(rec)) + "</div>" : "") +
+          (meta.length ? '<div class="rc-meta">' + meta.map(function (m) {
+            return "<span>" + esc(m) + "</span>";
+          }).join("") + "</div>" : "") +
+        "</div>" +
+        (area.actsBelow ? "" : ctrl) +
+      "</div>" +
+      (area.actsBelow ? '<div class="rc-foot">' + ctrl + "</div>" : "") +
+      body + "</div>";
+  }
+
+  /* 按日期分组的记录列表（历史、汇总中心共用）。 */
+  function resultList(list, area) {
+    var html = "", last = "";
+    list.forEach(function (r) {
+      if (r.date !== last) { html += '<div class="rc-group">' + esc(r.date) + "</div>"; last = r.date; }
+      html += resultCard(r, area);
+    });
+    return html;
+  }
+
+  /* 三处的差异只在这里：标题、副标题（lead）、能否删除、按钮位置、展开状态存在哪、外观。 */
+  var RESULT_AREAS = {
+    latest: {
+      el: "resArea", flat: true, canDelete: false,
+      title: function () { return "最近一次结果"; },
+      isOpen: function () { return !st.collapsed; },
+      toggle: function () { setCollapsed(!st.collapsed); },
+    },
+    hist: {
+      el: "histBody", canDelete: true, actsBelow: true,   // 侧栏窄，按钮放下面，标题最多显示两行
+      // 标题用第一句结论，一眼分得出每条讲了什么；定时任务加标签
+      title: function (r) {
+        return '<span class="rc-ell">' + esc(resultLead(r)) + "</span>" +
+          (r.task ? '<span class="tag-sess">定时</span>' : "");
+      },
+      isOpen: function (r) { return !!r && st.histOpen === r.id; },
+      toggle: function (rid) { st.histOpen = st.histOpen === rid ? null : rid; renderHist(); },
+    },
+    summary: {
+      el: "summaryBody", canDelete: true, lead: true,   // 跨群列表：标题是群名，下面一行是第一句结论
+      title: function (r) {
+        return esc(r.name || "—") +
+          (r.type === "room" ? '<span class="tag-sess">群</span>' : "") +
+          (r.task ? '<span class="tag-sess">定时</span>' : "");
+      },
+      isOpen: function (r) { return !!r && st.sumOpen === r.id; },
+      toggle: function (rid) { st.sumOpen = st.sumOpen === rid ? null : rid; renderSummary(); },
+    },
+  };
+
+  /* 「重点内容」分组卡片的展开收起。用 hidden 控制显隐，收起时不占高度。 */
+  function toggleGroup(head) {
+    var grp = head.parentElement;
+    var body = grp.querySelector(".grp-body");
+    var tog = grp.querySelector(".grp-tog");
+    var open = grp.classList.toggle("open");
+    if (body) body.hidden = !open;
+    if (tog) tog.textContent = open ? "收起 ▴" : "展开 ▾";
+    head.setAttribute("aria-expanded", open ? "true" : "false");
+  }
+
+  /* 三个区域共用一套点击处理，各绑一次。
+     顺序：按钮 → 正文里的分组卡片 → 正文其他位置不响应 → 标题行展开收起。 */
+  function bindResultArea(area) {
+    var el = $(area.el);
+    if (!el) return;
+    el.addEventListener("click", function (e) {
+      var card = e.target.closest(".rc");
+      if (!card || !el.contains(card)) return;
+      var rid = card.dataset.rid;
+      var act = e.target.closest("[data-ract]");
+      if (act) {
+        if (act.dataset.ract === "export") exportSummary(rid);
+        else if (act.dataset.ract === "del") askDeleteResult(rid);
+        return;
+      }
+      var grpHead = e.target.closest(".grp-head");
+      if (grpHead) { toggleGroup(grpHead); return; }
+      if (e.target.closest(".rc-body")) return;
+      if (e.target.closest(".rc-head, .rc-foot")) area.toggle(rid);
+    });
+  }
+
   function renderResult(streamText) {
     if (!st.current) return;
-    var rec = currentResult();
-    var tog = $("resTog");
-    tog.innerHTML = st.collapsed ? "展开 ▾" : "收起 ▴";
-
-    if (!rec && streamText == null) {
-      $("resBody").innerHTML = '<div class="empty"><div>这个群还没有总结</div><div style="font-size:var(--fs-sm)">勾选消息后点上方生成</div></div>';
-      $("resBody").hidden = st.collapsed;
-      $("resMeta").hidden = true;
-      $("resActs").hidden = true;   // 没有结果就没有可复制/删除的东西
-      return;
-    }
-    var metaText = rec ? (rec.date + " " + rec.hm + " · " + rec.count + " 条" +
-      (rec.promptLabel ? " · " + rec.promptLabel : "") + " · " + rec.model) : "生成中…";
-    if (streamText != null) metaText = "生成中 · 正在整理 " + selSet().size + " 条";
-    $("resMeta").textContent = metaText;
-    $("resMeta").hidden = st.collapsed;
-    $("resBody").hidden = st.collapsed;
-    // 复制/删除跟着标题行走，折叠时也保持可见 —— 不用展开就能直接复制或删掉
-    $("resActs").hidden = !rec || streamText != null;
-    if (st.collapsed) { $("resBody").innerHTML = ""; return; }
-    if (streamText != null) { $("resBody").textContent = streamText; return; }
-    $("resBody").innerHTML = rec.body || "";
+    var rec = streamText != null ? null : currentResult();
+    $("resArea").innerHTML = resultCard(rec, RESULT_AREAS.latest, {
+      stream: streamText,
+      empty: '<div class="empty"><div>这个群还没有总结</div><div style="font-size:var(--fs-sm)">勾选消息后点上方生成</div></div>',
+    });
   }
 
   function setCollapsed(v) {
@@ -1423,76 +1555,29 @@
       $("histBody").innerHTML = '<div class="load-hint" style="padding:34px 0;line-height:1.9">这个群还没有总结<br><span style="font-size:var(--fs-sm)">在「选择」里勾选消息后生成</span></div>';
       return;
     }
-    var openId = st.histOpen;
-    var html = "", last = "";
-    list.forEach(function (r) {
-      if (r.date !== last) { html += '<div class="hgroup">' + esc(r.date) + "</div>"; last = r.date; }
-      var isOpen = r.id === openId;
-      // 复制/删除放在标题行右侧，和「最近一次结果」保持一致。
-      // 折叠时也显示：不用展开就能直接复制或删掉。
-      html += '<div class="hitem' + (isOpen ? " open" : "") + '" data-rid="' + esc(r.id) + '">' +
-        '<div class="hitem-top"><div class="h-main"><div class="h-t">' + r.count + " 条 · " + esc(r.range) +
-          (r.task ? '<span class="tag-sess">定时</span>' : "") + "</div>" +
-          '<div class="h-s">' + (r.promptLabel ? "<span>" + esc(r.promptLabel) + "</span>" : "") +
-            "<span>" + esc(r.model) + "</span><span>" + esc(r.hm) + "</span></div></div>" +
-        '<div class="res-acts">' +
-          '<button class="res-act" data-hact="copy" data-hid="' + esc(r.id) + '">复制</button>' +
-          '<button class="res-act danger" data-hact="del" data-hid="' + esc(r.id) + '">删除</button>' +
-        "</div>" +
-        '<div class="h-x">' + (isOpen ? "收起 ▴" : "展开 ▾") + "</div></div>";
-      if (isOpen) {
-        html += '<div class="h-expand">' + (r.body || "") + "</div>";
-      }
-      html += "</div>";
-    });
+    var html = resultList(list, RESULT_AREAS.hist);
     $("histBody").innerHTML = html;
   }
 
   /* ================= 汇总中心 ================= */
-  /* 汇总中心：卡片就地展开，不再跳详情子页。
-     标题行右侧固定是「复制 / 删除 / 展开」，和「最近一次结果」「历史」一致。
-     原来点一下进子页、还要点「返回列表」，多一层没必要的跳转。 */
+  /* 汇总中心：卡片就地展开。卡片结构和交互见 resultCard / bindResultArea。 */
   function renderSummary() {
     if (st.ptab === "tasks") { renderTasks(); return; }
     if (!st.results.length) {
       $("summaryBody").innerHTML = '<div class="load-hint" style="padding:50px 0;line-height:1.9">还没有生成结果<br><span style="font-size:var(--fs-sm)">在右侧勾选消息后点击生成</span></div>';
       return;
     }
-    var openId = st.sumOpen;
     var html = '<div class="sum-toolbar"><input class="sum-search" id="sumQ" placeholder="搜索会话名或日期">' +
       '<span class="sum-hint">共 ' + st.results.length + " 份 · " +
-      new Set(st.results.map(function (r) { return r.sid; })).size + " 个会话</span></div>";
-    var last = "";
-    st.results.forEach(function (r) {
-      if (r.date !== last) { html += '<div class="rgroup">' + esc(r.date) + "</div>"; last = r.date; }
-      var isOpen = r.id === openId;
-      html += '<div class="ritem' + (isOpen ? " open" : "") + '" data-rid="' + esc(r.id) + '">' +
-        '<div class="hitem-top">' +
-          '<div class="r-ico"><svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="1.7"><path d="M5 4h9l5 5v11a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V6a2 2 0 0 1 2-2z"/><path d="M8 13h8M8 17h5"/></svg></div>' +
-          '<div class="r-main"><div class="r-t">' + esc(r.name) +
-            (r.type === "room" ? '<span class="tag-sess">群</span>' : "") +
-            (r.task ? '<span class="tag-sess">定时</span>' : "") + "</div>" +
-            '<div class="r-s"><span>' + r.count + " 条</span><span>" + esc(r.range) + "</span>" +
-              (r.promptLabel ? "<span>" + esc(r.promptLabel) + "</span>" : "") +
-              "<span>" + esc(r.model) + "</span><span>" + esc(r.hm) + "</span></div></div>" +
-          '<div class="res-acts">' +
-            '<button class="res-act" data-hact="copy" data-hid="' + esc(r.id) + '">复制</button>' +
-            '<button class="res-act danger" data-hact="del" data-hid="' + esc(r.id) + '">删除</button>' +
-          "</div>" +
-          '<div class="h-x">' + (isOpen ? "收起 ▴" : "展开 ▾") + "</div>" +
-        "</div>";
-      if (isOpen) {
-        html += '<div class="h-expand"><div class="res-body">' + (r.body || "") + "</div></div>";
-      }
-      html += "</div>";
-    });
+      new Set(st.results.map(function (r) { return r.sid; })).size + " 个会话</span></div>" +
+      resultList(st.results, RESULT_AREAS.summary);
     $("summaryBody").innerHTML = html;
     var q = $("sumQ");
     if (q) q.addEventListener("input", function () {
       var v = this.value.trim().toLowerCase();
-      Array.prototype.forEach.call(document.querySelectorAll(".ritem"), function (n) {
+      Array.prototype.forEach.call(document.querySelectorAll("#summaryBody .rc"), function (n) {
         var r = st.results.find(function (x) { return x.id === n.dataset.rid; });
-        n.style.display = (!v || (r.name + r.date + r.range).toLowerCase().indexOf(v) >= 0) ? "" : "none";
+        n.style.display = (!r || !v || (r.name + r.date + r.range).toLowerCase().indexOf(v) >= 0) ? "" : "none";
       });
     });
   }
@@ -3145,20 +3230,10 @@
 
     $("exportBtn").addEventListener("click", exportMarkdown);
 
-    /* 「重点内容」的分组折叠：事件委托，一次绑定管所有组。
-       用 hidden 属性而不是 CSS 类控制显隐 —— 收起时内容不占高度，
-       长结果也不会被撑开。 */
-    $("resBody").addEventListener("click", function (e) {
-      var head = e.target.closest(".grp-head");
-      if (!head) return;
-      var grp = head.parentElement;
-      var body = grp.querySelector(".grp-body");
-      var tog = grp.querySelector(".grp-tog");
-      var open = grp.classList.toggle("open");
-      if (body) body.hidden = !open;
-      if (tog) tog.textContent = open ? "收起 ▴" : "展开 ▾";
-      head.setAttribute("aria-expanded", open ? "true" : "false");
-    });
+    // 三处总结记录共用一套点击处理：导出、删除、展开收起、「重点内容」分组卡片
+    bindResultArea(RESULT_AREAS.latest);
+    bindResultArea(RESULT_AREAS.hist);
+    bindResultArea(RESULT_AREAS.summary);
 
     document.querySelector("#pickPane .qa-row").addEventListener("click", function (e) {
       var b = e.target.closest("[data-qa]");
@@ -3173,29 +3248,7 @@
       }
     });
 
-    $("resTog").addEventListener("click", function () { setCollapsed(!st.collapsed); });
     $("genBtn").addEventListener("click", doGenerate);
-
-    $("exportResBtn").addEventListener("click", exportSummary);
-    $("delResBtn").addEventListener("click", function () {
-      var rec = currentResult();
-      if (!rec) { toast("没有可删除的结果"); return; }
-      askDeleteResult(rec.id);
-    });
-    $("histBody").addEventListener("click", function (e) {
-      var act = e.target.closest("[data-hact]");
-      if (act) {
-        var hid = act.dataset.hid;
-        if (act.dataset.hact === "copy") { copyResult(hid); return; }
-        if (act.dataset.hact === "del") { askDeleteResult(hid); return; }
-        return;
-      }
-      if (e.target.closest(".h-expand")) return;
-      var n = e.target.closest("[data-rid]");
-      if (!n) return;
-      st.histOpen = (st.histOpen === n.dataset.rid) ? null : n.dataset.rid;
-      renderHist();
-    });
 
     $("cfgBtn").addEventListener("click", function () {
       if (st.tab === "cfg") { switchTab("pick"); return; }
@@ -3253,22 +3306,7 @@
     });
 
     $("summaryBody").addEventListener("click", function (e) {
-      // 复制/删除优先，别被外层的展开点击吃掉
-      var act = e.target.closest("[data-hact]");
-      if (act) {
-        var hid = act.dataset.hid;
-        if (act.dataset.hact === "copy") { copyResult(hid); return; }
-        if (act.dataset.hact === "del") { askDeleteResult(hid); return; }
-        return;
-      }
-      // 点卡片本体 = 就地展开/收起，不再跳子页
-      var n = e.target.closest(".ritem");
-      if (n) {
-        var rid = n.dataset.rid;
-        st.sumOpen = (st.sumOpen === rid) ? null : rid;
-        renderSummary();
-        return;
-      }
+      // 总结记录的点击由 bindResultArea 处理，这里只管定时任务页
       if (e.target.closest("[data-run]")) { toast("定时任务需后端常驻调度"); return; }
       if (e.target.closest("#newTask")) { toast("新建任务待接后端"); return; }
     });
@@ -4046,9 +4084,10 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
     return String(s || "").replace(/[\\/:*?"<>|]/g, "-").replace(/\s+/g, " ").trim();
   }
 
-  function exportSummary() {
-    var rec = currentResult();
-    if (!rec) { toast("这个群还没有总结"); return; }
+  /* 按记录 id 导出，三处共用。 */
+  function exportSummary(rid) {
+    var rec = st.results.find(function (r) { return r.id === rid; });
+    if (!rec) { toast("找不到这条总结"); return; }
     if (!rec.body) { toast("这份总结是空的"); return; }
 
     var html = buildSummaryHtml(rec);
