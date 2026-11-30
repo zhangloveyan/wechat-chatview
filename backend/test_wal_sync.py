@@ -9,6 +9,7 @@ import json
 import os
 import shutil
 import struct
+import time
 from pathlib import Path
 
 from Crypto.Cipher import AES
@@ -16,15 +17,14 @@ from Crypto.Cipher import AES
 import sync
 from sync import PAGE, RESERVE, IV_LEN, Syncer
 
-DATA_DIR = sync.DATA_DIR                  # 数据目录：由 CHATVIEW_DATA 或仓库位置推导，不写死
-KEYS_PATH = DATA_DIR / "keys.json"
+KEYS_PATH = sync.KEYS_PATH               # config/keys.json（或兼容的历史位置）
 REL = r"message\message_2.db"
 
 if not KEYS_PATH.exists():
     raise SystemExit(
         f"[skip] 找不到 {KEYS_PATH}\n"
-        f"       本测试需要真实密钥与源库。请准备 keys.json，"
-        f"或用环境变量 CHATVIEW_DATA 指向所在目录。"
+        f"       本测试需要真实密钥与源库。先启动一次 chatview 让它提取密钥，"
+        f"或用环境变量 CHATVIEW_KEYS 指向 keys.json。"
     )
 
 KEYS = json.loads(KEYS_PATH.read_text(encoding="utf-8"))
@@ -35,8 +35,18 @@ SRC = Path(KEYS["_db_dir"]) / REL
 if not SRC.exists():
     raise SystemExit(f"[skip] 源库不存在：{SRC}")
 
-TMP = DATA_DIR / "_synctest"
+TMP = sync.ROOT / "_synctest"       # 仓库内临时目录，已在 .gitignore 排除
 KEY = bytes.fromhex(KEYS[REL]["enc_key"])
+
+
+def settle() -> None:
+    """改完文件后等一下再 tick。
+
+    tick 用 (size, mtime_ns) 判断文件有没有变；Windows 时钟粒度约 15.6ms，
+    同一时间片里连写两次，mtime 不变、大小也不变（WAL 帧长固定），tick 就会认为
+    「没变化」直接跳过。实测原来跨代 checkpoint 一步稳定失败，加 50ms 后 3/3 通过。
+    """
+    time.sleep(0.05)
 
 
 def decrypt_page(blob, pgno):
@@ -92,6 +102,7 @@ def main() -> None:
     # 主库复制时 WAL 已存在，ensure→_rebuild 会顺带应用；若没应用再 tick 一次
     if st.applied == 32:
         print("rebuild 未消费 WAL，走 tick 快路径 ...")
+        settle()
         syncer.tick()
         print("tick 后 applied =", st.applied, " note =", st.note)
 
@@ -104,6 +115,7 @@ def main() -> None:
 
     # 幂等：再 tick 两次不应重复应用
     for _ in range(2):
+        settle()
         syncer.tick()
     with open(TMP / "_cache" / REL, "rb") as f:
         f.seek(4 * PAGE)
@@ -120,6 +132,7 @@ def main() -> None:
     (TMP / (REL + "-wal")).touch()
     dirty = row()
     print("WAL 动过 pending:", dirty["pending"])
+    settle()
     syncer.tick()
     after = row()
     print("tick 后 pending:", after["pending"], "age:", after["age"])
@@ -138,6 +151,7 @@ def main() -> None:
     head2 = struct.pack(">8I", 0x377F0682, 3007000, PAGE, 2, salt2[0], salt2[1], 0, 0)
     (TMP / (REL + "-wal")).write_bytes(head2 + frame_head + frame)
     before = st.rebuilds
+    settle()
     syncer.tick()
     with open(TMP / "_cache" / REL, "rb") as f:
         f.seek(4 * PAGE)
@@ -159,6 +173,7 @@ def main() -> None:
     head3 = struct.pack(">8I", 0x377F0682, 3007000, PAGE, 4, 0xCCCC3333, 0xDDDD4444, 0, 0)
     (TMP / (REL + "-wal")).write_bytes(head3 + frame_head + frame)
     before = st.rebuilds
+    settle()
     syncer.tick()
     with open(TMP / "_cache" / REL, "rb") as f:
         f.seek(5 * PAGE)
@@ -244,6 +259,7 @@ def main() -> None:
         f.write(encrypt_page(bytes(tail_plain), bytes(range(48, 64))))
     (TMP / (REL + "-wal")).write_bytes(head_new + old_wal[32:])   # 只换头，帧区保留
     before = st2.rebuilds
+    settle()
     syncer.tick()
     with open(TMP / "_cache" / REL, "rb") as f:
         f.seek(6 * PAGE)
@@ -260,6 +276,7 @@ def main() -> None:
     st3.applied = 999999          # 故意留一个大游标
     st3.salt = salt_new
     st3.wal_size, st3.wal_mtime = 0, -1
+    settle()
     syncer.tick()
     print("WAL 清零后 applied 回落到:", st3.applied, "salt:", st3.salt)
     assert st3.applied == 32 and st3.salt is None, "WAL 清零后游标没回落"
@@ -286,6 +303,7 @@ def main() -> None:
             f.seek(4 * PAGE + 16 + i)
             f.write(b"\x22")
         os.utime(TMP / REL, None)
+        settle()
         syncer.tick()
         print(f"  第 {i + 1} 次 tick 后 rebuilds 增量 = {st4.rebuilds - base_rebuilds}")
 

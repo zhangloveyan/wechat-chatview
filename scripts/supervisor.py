@@ -57,6 +57,8 @@ class Sup:
         self._fail_streak = 0   # 连续重启次数，用于退避
         self._last_restart = 0.0  # 上次重启时刻
         self.log_path = LOGS / "supervisor.log"
+        self._tail_pos = 0      # server.log 已转发到控制台的位置
+        self._booting = False   # 本次启动还没等到 health 通，就绪时打一行「服务就绪」
         LOGS.mkdir(parents=True, exist_ok=True)
         CONTROL.mkdir(parents=True, exist_ok=True)
 
@@ -94,6 +96,11 @@ class Sup:
             self._boot_at = time.time()
             return
         py = VENV_PY if VENV_PY.exists() else Path(sys.executable)
+        # 从当前末尾开始转发，只把这次启动的日志打到控制台
+        try:
+            self._tail_pos = (LOGS / "server.log").stat().st_size
+        except OSError:
+            self._tail_pos = 0
         out = open(LOGS / "server.log", "a", encoding="utf-8")
         try:
             self.proc = subprocess.Popen(
@@ -102,6 +109,7 @@ class Sup:
                 cwd=str(BACKEND), stdout=out, stderr=subprocess.STDOUT)
             # 记下启动时刻：假死检测要靠它做冷启动宽限
             self._boot_at = time.time()
+            self._booting = True
             self._hung = 0
             self.log(f"server 已启动 PID {self.proc.pid}")
         except OSError as exc:
@@ -173,21 +181,38 @@ class Sup:
         """
         now = time.time()
 
-        # 启动宽限期：解密 11 个库约 6~8s，这期间 health 必然不通
-        if now - self._boot_at < GRACE:
-            return
+        # 进程已经退出（启动即崩、运行中异常退出）：不用等宽限期和 3 次探测，
+        # 当场把退出码和 server.log 里最后一条错误打出来，否则用户只看到
+        # 「/api/health 不通」，得自己翻日志才知道为什么。
+        if self.proc is not None and self.proc.poll() is not None:
+            code = self.proc.returncode
+            self.proc = None
+            self.log(f"server 已退出（退出码 {code}）：{self._last_error()}")
+            self._hung = 3              # 视同已确认不健康，走下面的退避重启
+        else:
+            # 启动期间每轮都探一次：一通就宣布就绪，不用等宽限期结束
+            if self._booting and self._health_ok():
+                self._booting = False
+                self._hung = 0
+                self._fail_streak = 0
+                self.log(f"服务就绪，打开 http://127.0.0.1:{self.port}"
+                         f"（启动用时 {now - self._boot_at:.0f}s）")
+                return
+            # 启动宽限期：首次全量解密 / 提取密钥期间 health 必然不通
+            if now - self._boot_at < GRACE:
+                return
 
-        # 服务可用就什么都不做（这是唯一的健康判据）
-        if self._health_ok():
-            self._hung = 0
-            self._fail_streak = 0
-            return
+            # 服务可用就什么都不做（这是唯一的健康判据）
+            if self._health_ok():
+                self._hung = 0
+                self._fail_streak = 0
+                return
 
-        # 不可用：累计失败次数，达到阈值才动手，避免一次抖动就重启
-        self._hung += 1
-        self.log(f"/api/health 不通（第 {self._hung} 次）")
-        if self._hung < 3:
-            return
+            # 不可用：累计失败次数，达到阈值才动手，避免一次抖动就重启
+            self._hung += 1
+            self.log(f"/api/health 不通（第 {self._hung} 次）")
+            if self._hung < 3:
+                return
 
         # 连续 3 次不通 → 重启。退避从 5s 起、翻倍到最多 60s：
         # 本地单用户服务，挂了几秒就该恢复，间隔太长反而是故障。
@@ -202,6 +227,58 @@ class Sup:
         time.sleep(1)
         self.start_server()
         self._hung = 0
+
+    # 只转发这些：启动各阶段、密钥提取、同步重建、错误。请求日志（图片 404、
+    # 慢请求）和性能告警不转发，否则控制台会被刷屏；它们都在 server.log 里。
+    _MIRROR = ("[init]", "[wxkey]", "[sync]", "[ERROR]", "Traceback", "Error:", "密钥提取失败")
+
+    def mirror_server_log(self) -> None:
+        """把 server.log 里新增的关键行转发到控制台（只打印，不重复写文件）。
+
+        为什么要转发：server 的输出全写在 runtime/logs/server.log，控制台只有
+        监管进程自己的几行。首次启动要提取密钥、全量解密，耗时几十秒，
+        之前用户在控制台上什么也看不到，只能干等或去翻日志文件。
+        """
+        path = LOGS / "server.log"
+        try:
+            size = path.stat().st_size
+            if size < self._tail_pos:       # 被轮转/截断了，从头读
+                self._tail_pos = 0
+            if size == self._tail_pos:
+                return
+            with open(path, "rb") as f:
+                f.seek(self._tail_pos)
+                chunk = f.read(256 * 1024)
+        except OSError:
+            return
+        # 只消费到最后一个换行，半行留给下一轮
+        cut = chunk.rfind(b"\n")
+        if cut < 0:
+            return
+        self._tail_pos += cut + 1
+        for raw in chunk[:cut].decode("utf-8", errors="replace").splitlines():
+            line = raw.rstrip()
+            if not line or not any(tag in line for tag in self._MIRROR):
+                continue
+            if " GET " in line or " POST " in line:
+                continue
+            try:
+                print(line if line.startswith("[1") or line.startswith("[0")
+                      else f"[{now()}] {line}", flush=True)
+            except Exception:      # noqa: BLE001  控制台编码问题不能拖死监管
+                pass
+
+    def _last_error(self) -> str:
+        """server.log 最后一行非空内容——崩溃时通常就是异常本身。"""
+        try:
+            with open(LOGS / "server.log", "rb") as f:
+                f.seek(0, os.SEEK_END)
+                f.seek(max(0, f.tell() - 8192))
+                tail = f.read().decode("utf-8", errors="replace")
+        except OSError:
+            return "（读不到 server.log）"
+        lines = [ln.strip() for ln in tail.splitlines() if ln.strip()]
+        return (lines[-1][:300] if lines else "（server.log 为空）") + "  详见 runtime/logs/server.log"
 
     def _pid_alive(self, pid: int) -> bool:
         """进程还在不在。用 tasklist 而不是 os.kill，避免误判。"""
@@ -276,6 +353,7 @@ class Sup:
                         break
                     if sig == "restart":
                         self.restart()
+                    self.mirror_server_log()
                     self.watchdog_tick()
                 except KeyboardInterrupt:
                     raise

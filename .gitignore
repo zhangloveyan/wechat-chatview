@@ -1,5 +1,6 @@
 # ---------------- 密钥与配置：绝对不能提交 ----------------
 config/ai_config.json
+# 密钥：首次启动从微信进程提取，规范位置 config/keys.json（bare 规则匹配任意目录）
 keys.json
 *.key
 

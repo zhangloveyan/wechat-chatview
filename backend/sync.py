@@ -32,22 +32,30 @@ HDR = b"SQLite format 3\x00"
 WAL_MAGICS = (0x377F0682, 0x377F0683)
 ROOT = Path(__file__).resolve().parent.parent          # chatview/
 
+# 项目自包含：密钥文件和明文缓存都放在仓库里（都已在 .gitignore 排除）。
+#   config/keys.json  密钥（含 _db_dir、每库 enc_key、image_aes_key）
+#   cache/            解密出来的明文副本
+# keys.json 由 backend/wxkey.py 首次启动时从微信进程内存提取生成，用户不必手工准备。
+CONFIG_DIR = ROOT / "config"
+CACHE = ROOT / "cache"
 
-def _data_dir() -> Path:
-    """数据目录：存放 keys.json 与 cache/。
 
-    解析顺序（都不写死绝对路径）：
-      1. 环境变量 CHATVIEW_DATA；
-      2. 仓库根目录内已有 keys.json → 用仓库根；
-      3. 否则用仓库的上级目录（把仓库放在微信数据目录旁边的部署方式）。
+def _resolve_keys() -> Path:
+    """定位 keys.json。只认两处，行为与仓库放在哪无关、可预期：
+
+      1. 环境变量 CHATVIEW_KEYS（显式指定文件）；
+      2. config/keys.json（规范位置，自动提取也写到这里；不存在就触发提取）。
+
+    不再回落到仓库根 / 上级 / CHATVIEW_DATA 等历史位置——那会让「删掉
+    config/keys.json 应触发自动提取」被仓库旁边的旧密钥悄悄挡掉。
     """
-    env = os.environ.get("CHATVIEW_DATA")
+    env = os.environ.get("CHATVIEW_KEYS")
     if env:
         return Path(env).expanduser().resolve()
-    return ROOT if (ROOT / "keys.json").exists() else ROOT.parent
+    return CONFIG_DIR / "keys.json"
 
 
-DATA_DIR = _data_dir()
+KEYS_PATH = _resolve_keys()
 EVENTS = ROOT / "runtime" / "logs" / "events.jsonl"    # 同步决策流水，一行一条
 _EVENTS_MAX = 10 * 1024 * 1024      # 单文件上限 10MB
 _EVENTS_KEEP = 3                    # 保留 3 份
@@ -720,7 +728,7 @@ def watch(syncer: Syncer, interval: float, stop: threading.Event | None = None) 
         stop.wait(interval)
 
 
-def default_source(keys_path: Path = DATA_DIR / "keys.json") -> Path:
+def default_source(keys_path: Path = KEYS_PATH) -> Path:
     """keys.json 里记录了当初抓密钥时的 db_storage 路径。"""
     try:
         raw = json.loads(Path(keys_path).read_text(encoding="utf-8")).get("_db_dir")
@@ -734,8 +742,8 @@ def default_source(keys_path: Path = DATA_DIR / "keys.json") -> Path:
 def main() -> None:
     parser = argparse.ArgumentParser(description="微信源库 → 明文缓存增量同步")
     parser.add_argument("--source", type=Path, default=None)
-    parser.add_argument("--cache", type=Path, default=DATA_DIR / "cache")
-    parser.add_argument("--keys", type=Path, default=DATA_DIR / "keys.json")
+    parser.add_argument("--cache", type=Path, default=CACHE)
+    parser.add_argument("--keys", type=Path, default=KEYS_PATH)
     parser.add_argument("--once", action="store_true", help="只同步一次就退出")
     parser.add_argument("--interval", type=float, default=2.0)
     args = parser.parse_args()

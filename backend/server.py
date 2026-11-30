@@ -43,10 +43,9 @@ import models
 import prompts as prompts_store
 import store
 from logging_setup import Logger, RequestLogger
-from sync import DATA_DIR, Syncer, default_source
+from sync import CACHE, KEYS_PATH, Syncer, default_source
 ROOT = Path(__file__).resolve().parent.parent
 WEB = ROOT / "frontend"
-CACHE = DATA_DIR / "cache"
 RUNTIME = ROOT / "runtime"
 log = Logger(RUNTIME / "logs" / "server.log")
 SHARD_NAME = re.compile(r"(?:biz_)?message_(?:0|[1-9][0-9]*)\.db")
@@ -597,8 +596,11 @@ def message_body(local_type: int, text: str) -> dict:
 class ImageDecoder:
     """V2 / V1 / 纯 XOR / 明文 四种 .dat，统一解出图片字节。"""
 
-    def __init__(self, aes_key: str):
-        self.ecb = AES.new(aes_key.encode("ascii")[:16], AES.MODE_ECB)
+    def __init__(self, aes_key: str, xor_key: int | None = None):
+        # AES 密钥缺失时，V2 显示占位，V1 / XOR / 明文仍可解码。
+        key = (aes_key or "").encode("ascii")[:16]
+        self.ecb = AES.new(key, AES.MODE_ECB) if len(key) == 16 else None
+        self.xor_key = 0x52 if xor_key is None else xor_key  # 兼容未记录 XOR 值的旧配置
 
     def decode(self, data: bytes, xor_hint: int | None = None) -> tuple[str, bytes]:
         if data[:6] == V2_MAGIC:
@@ -635,11 +637,13 @@ class ImageDecoder:
         return "bin"
 
     def _v2(self, data: bytes) -> tuple[str, bytes]:
+        if self.ecb is None:
+            return "bin", data          # 没有图片密钥：当作解不开，调用方会跳过
         n, x = struct.unpack_from("<II", data, 6)
         end = 15 + 16 * (n // 16 + 1)
         head = unpad(self.ecb.decrypt(data[15:end]), 16)
         cut = len(data) - x
-        tail = bytes(b ^ 0x52 for b in data[cut:]) if x else b""
+        tail = bytes(b ^ self.xor_key for b in data[cut:]) if x else b""
         return self._guess(head), head + data[end:cut] + tail
 
     def _v1(self, data: bytes) -> tuple[str, bytes]:
@@ -649,14 +653,14 @@ class ImageDecoder:
         cipher = AES.new(key, AES.MODE_ECB)
         head = unpad(cipher.decrypt(data[11:end]), 16)
         cut = len(data) - x
-        tail = bytes(b ^ 0x52 for b in data[cut:]) if x else b""
+        tail = bytes(b ^ self.xor_key for b in data[cut:]) if x else b""
         return self._guess(head), head + data[end:cut] + tail
 
     def _legacy(self, data: bytes, hint: int | None) -> tuple[str, bytes]:
         if data[:3] == b"\xff\xd8\xff" or data[:4] == b"\x89PNG" or data[:4] == b"wxgf":
             return self._guess(data), data
         keys = [hint] if hint is not None else []
-        keys += [0x52]
+        keys += [self.xor_key]
         for key in keys:
             if key is None:
                 continue
@@ -791,7 +795,7 @@ class Viewer:
         # None 时退化成空锁：单独跑 Viewer（如测试、脚本）不需要外部同步器
         self.lock = lock if lock is not None else threading.RLock()
         self.att = self.source.parent / "msg"
-        self.decode = ImageDecoder(keys.get("image_aes_key", ""))
+        self.decode = ImageDecoder(keys.get("image_aes_key", ""), keys.get("image_xor_key"))
         self.ready = False
         self.error = ""
         self.synced_at = 0.0
@@ -1548,12 +1552,57 @@ def build_prompt(session_name: str, items: list[dict], template: str) -> str:
 
 
 # ---------------------------------------------------------------- 应用
+
+def _write_image_keys(keys_path: Path, keys: dict, aes_key: str, xor_key: int | None) -> dict:
+    updated = {**keys, "image_aes_key": aes_key}
+    # 内存扫描只提供 AES，保留配置中已知的 XOR 值。
+    if xor_key is not None:
+        updated["image_xor_key"] = xor_key
+    tmp = keys_path.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(updated, ensure_ascii=False, indent=2), encoding="utf-8")
+    os.replace(tmp, keys_path)
+    return updated
+
+
 def create_app(cache: Path = CACHE, source: Path | None = None,
-               keys_path: Path = DATA_DIR / "keys.json", background: bool = True,
+               keys_path: Path = KEYS_PATH, background: bool = True,
                port: int = 8899, metrics: bool = True):
-    keys = json.loads(Path(keys_path).read_text(encoding="utf-8"))
+    keys_path = Path(keys_path)
+    t_boot = time.time()
+    has_keys_file = keys_path.exists()
+    log(f"[init] 启动中：密钥文件 {keys_path}（{'已存在' if has_keys_file else '不存在'}）")
+    # 首次启动：keys.json 不存在就从运行中的微信进程内存里提取密钥（只读，不改微信）。
+    # 提取失败（微信没开/版本变化）则给出面向用户的提示后退出，让用户开微信再启动。
+    if not has_keys_file:
+        import wxkey
+        log("[init] 未找到密钥文件，尝试从微信进程读取…")
+        res = wxkey.build_keys(keys_path, str(source) if source else None, log=log)
+        if not res["ok"]:
+            log.error(f"[init] 密钥提取失败：{res['error']}")
+            raise SystemExit(f"[密钥提取失败] {res['error']}")
+    keys = json.loads(keys_path.read_text(encoding="utf-8"))
     source = Path(source) if source else default_source(keys_path)
-    syncer = Syncer(source, Path(cache), Path(keys_path))
+    if has_keys_file:
+        # 已有配置：每次启动校验图片密钥，缺失 / 失效 / 缺 XOR 时离线重推导。
+        # 刚生成的配置（上面 build_keys）已经推导并校验过，不用再查一遍。
+        import wxkey
+        try:
+            image = wxkey.ensure_image_key(str(source), keys, log)
+            if image:
+                keys = _write_image_keys(keys_path, keys, *image)
+                log("[init] 已更新图片密钥（AES + XOR）")
+        except Exception as exc:  # noqa: BLE001 - 图片密钥是可选项，失败时仍用原配置启动
+            log(f"[init] 图片密钥检查失败（{type(exc).__name__}），继续启动")
+    n_db = sum(1 for k in keys if not k.startswith("_") and isinstance(keys[k], dict))
+    has_img = bool(keys.get("image_aes_key"))
+    log(f"[init] 密钥：数据库 {n_db} 个，图片密钥{'已有' if has_img else '暂无'}")
+    if not has_img:
+        log("[init] 暂无图片密钥：部分图片会显示占位。确认微信已登录后重启 chatview 会再试一次。")
+    account = source.parent.name
+    masked_account = f"{account[:4]}…{account[-4:]}" if len(account) > 8 else "…"
+    log(f"[init] 微信数据目录：{source.parent.parent / masked_account / source.name}")
+    log(f"[init] 解密缓存目录：{Path(cache)}")
+    syncer = Syncer(source, Path(cache), keys_path)
     viewer = Viewer(Path(cache), source, keys, lock=syncer.lock)   # 读写共用一把锁
     status = {"syncError": None, "ticks": 0, "startedAt": time.time(), "tickAt": 0.0}
 
@@ -1573,8 +1622,13 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
                 log.error(f"[viewer] 刷新异常：{exc}")
             time.sleep(2)
 
+    t = time.time()
+    log(f"[init] 同步解密缓存（{len(syncer.state)} 个库，首次或源库变化时较慢）…")
     syncer.ensure()
+    log(f"[init] 缓存就绪，用时 {time.time() - t:.1f}s")
+    t = time.time()
     viewer.reload()
+    log(f"[init] 已加载 {len(viewer.sessions)} 个会话，用时 {time.time() - t:.1f}s")
     if background:
         threading.Thread(target=loop, name="sync", daemon=True).start()
 
@@ -1741,7 +1795,7 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         d = _wechat_install_dir()
         data_dir = ""
         try:
-            raw = json.loads((DATA_DIR / "keys.json").read_text(encoding="utf-8"))
+            raw = json.loads(keys_path.read_text(encoding="utf-8"))
             data_dir = raw.get("_db_dir") or ""
         except (OSError, ValueError):
             pass
@@ -2166,6 +2220,7 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
     app.mount("/", StaticFiles(directory=WEB), name="web")
     app.state.viewer = viewer
     app.state.syncer = syncer
+    log(f"[init] 初始化完成，用时 {time.time() - t_boot:.1f}s，开始监听 http://127.0.0.1:{port}")
     return app
 
 
@@ -2178,7 +2233,7 @@ def main():
     parser.add_argument("--port", type=int, default=8899)
     parser.add_argument("--cache", type=Path, default=CACHE)
     parser.add_argument("--source", type=Path)
-    parser.add_argument("--keys", type=Path, default=DATA_DIR / "keys.json")
+    parser.add_argument("--keys", type=Path, default=KEYS_PATH)
     parser.add_argument("--no-sync", action="store_true", help="不启动后台同步线程")
     parser.add_argument("--no-metrics", action="store_true", help="不写 metrics.csv 自监控")
     args = parser.parse_args()

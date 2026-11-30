@@ -20,7 +20,7 @@
 - 只支持 Windows：同步层依赖 win32 文件语义，监控用 `kernel32`/`psapi`。
 - 微信版本：只在 Windows x64 **4.2.0.52** 上验证过。本文所有库名、表结构、页格式、图片 `.dat` 格式都以这个版本为准；3.x 的存储方式完全不同，不支持；4.x 其他版本可能有字段或格式差异。
 - 微信在运行中持续写库，不能要求用户退出微信。
-- 解密密钥（`keys.json`）由用户自备，本项目不含密钥提取。
+- 解密密钥由 `backend/wxkey.py` 首次启动时从微信进程内存**只读**提取（见 §2.4），不需要用户自备；密钥的内存位置随微信大版本变化，4.x 其他版本可能取不到。
 
 ### 1.3 非目标
 
@@ -50,6 +50,7 @@
 |---|---|---|
 | 同步 | `backend/sync.py` | 解密主库、重放 WAL，维护明文副本 |
 | 服务 | `backend/server.py` | 读副本、解析消息、提供 HTTP 接口和静态页面 |
+| 密钥提取 | `backend/wxkey.py` | 数据库密钥从微信内存只读提取，图片密钥优先离线推导，写 `config/keys.json`（Windows，见 §2.4） |
 | 大模型 | `backend/ai.py` `models.py` `prompts.py` | 模型库、提示词库、`/chat/completions` 调用 |
 | 配置 | `backend/globalcfg.py` `groupcfg.py` | 全局默认与群配置 |
 | 存储与调度 | `backend/store.py` | 总结结果、定时任务、折叠状态；定时调度 |
@@ -69,15 +70,38 @@
 
 | 位置 | 内容 | 入库 |
 |---|---|---|
-| `keys.json` | 每个库的密钥、源目录、图片 AES 密钥 | 否 |
+| `config/keys.json` | 每个库的密钥、源目录（`_db_dir`）、图片 AES 密钥 | 否 |
 | `cache/` | 明文副本 + `_sync_state.json` 同步状态 + wxgf 转码缓存 | 否 |
 | `config/` | 模型库（含 API Key）、提示词、全局配置、群配置、定时任务 | 否 |
 | `runtime/data/` | 总结结果、折叠状态 | 否 |
 | `runtime/logs/` | 服务日志、事件流水、监控指标、告警 | 否 |
 
-`keys.json` 与 `cache/` 的位置按顺序查找：环境变量 `CHATVIEW_DATA` → 仓库根目录（存在 `keys.json` 时）→ 仓库上级目录。
+密钥和明文缓存都放在仓库内（都在 `.gitignore` 排除），项目自包含：
+- `config/keys.json`：唯一默认位置，自动提取也写到这里；`CHATVIEW_KEYS` 环境变量可显式指向别的文件。**不回落**到仓库根、仓库上级等历史位置——否则删掉 `config/keys.json` 想触发重新提取时，会被仓库旁边的旧密钥悄悄挡掉（仓库放在 `.wechat_mcp/` 内时就会发生）。
+- `cache/`：固定在仓库根的 `cache/`。
+- 源库目录（`db_storage`）来自 `keys.json` 的 `_db_dir`，或 `--source` / `WECHAT_DB`，或 `wxkey.auto_detect_db_dir()` 探测。
 
 ---
+
+### 2.4 密钥提取（`backend/wxkey.py`，Windows，只读）
+
+微信 4.x 的数据库密钥不在磁盘上，只在运行时缓存于 `Weixin.exe` 进程内存。首次启动时
+`config/keys.json` 不存在，`create_app` 调用 `wxkey.build_keys()` 提取：
+
+1. `OpenProcess(PROCESS_VM_READ | PROCESS_QUERY_INFORMATION)` 打开微信进程 —— 只能读内存、查信息，不能写、不能注入，不需要管理员权限；
+2. `VirtualQueryEx` 枚举已提交可读区域，`ReadProcessMemory` 读出；
+3. 两条路径取候选密钥：
+   - **Config.Cipher**（4.1/4.2 主路径）：找 `com.Tencent.WCDB.Config.Cipher` 字符串对象 → 顺指针（偏移 `0x10/0x18/0x28`，再 `+0x88 → +0x8/+0x10`）取出密钥 blob → 用固定 32 字节掩码异或还原 → 正则取 `x'<64hex>…'`；
+   - **原始 hex 兜底**（旧版）：内存里直接出现的 `x'<64 enc_key><32 salt>'`。
+4. 每个候选用库首页的 HMAC 校验（`verify_enc_key`：`PBKDF2-SHA512` 派生 mac_key 后比对 page1 尾部 64 字节），通过才采用。
+
+图片密钥优先离线推导。读取 `%APPDATA%\Tencent\xwechat\net\kvcomm` 下 `key_<code>_*.statistic` 文件名中的十进制 `code`，并从 `db_storage` 上一级账号目录名去掉末尾的四位十六进制后缀得到 `wxid`。优先验证 `md5(str(code))` 的前四位与该后缀相同的候选。将 `md5(f"{code}{wxid}")` 的 32 字符十六进制串写为 `image_aes_key`，解码时用前 16 个 ASCII 字节。将 `code & 0xff` 写为 `image_xor_key`，旧配置缺少该字段时使用兼容默认值。
+
+推导结果须用 AES-ECB 解出两个不同 V2 密文首块的图片魔数。只有一个不同首块时用单样本校验，并记录日志。首次生成配置时，离线推导失败则只读扫描一轮微信进程内存，校验命中的 AES 候选。已有配置则每次启动用当前 V2 样本校验（`wxkey.ensure_image_key`）：缺 AES、AES 解不开当前图片、或缺 `image_xor_key`（旧配置）时离线重推导并写回。因此不提供运行期刷新接口，重启即重读；图片密钥缺失时部分图片显示占位。
+
+全程只读微信本地数据、不联网。数据库扫描偏移量按 4.1/4.2 x64 写死，大版本变化后主路径可能失效，兜底仍可能命中；都失败则提示用户确认微信已登录 / 升级后重试。数据库密钥提取失败时无法解密聊天库。
+
+格式与偏移量参考 im-mcp，图片密钥推导方法参考 ChatTrace，代码为独立实现。见 [README 致谢](../README.md#致谢)。
 
 ## 3. 数据源
 
@@ -372,10 +396,10 @@ WAL 头（32 字节）： magic | version | page_size | cp_seq[12,16) | salt1 | 
 
 ## 10. 安全与隐私
 
-1. **只读**：源库只读打开，不写、不锁、不发消息。
+1. **只读**：源库只读打开，不写、不锁、不发消息；提取密钥时只读微信进程内存（`PROCESS_VM_READ`），不写、不注入、无需管理员权限。
 2. **只监听本机**：服务绑定 `127.0.0.1`。
 3. **密钥不回显**：模型 API Key 只写不读，接口只回 `hasKey`。
-4. **敏感文件不入库**：`keys.json`、`cache/`、`config/`、`runtime/` 全部在 `.gitignore` 中。
+4. **敏感文件不入库**：`config/keys.json`、`cache/`、`config/`、`runtime/` 全部在 `.gitignore` 中。
 5. **对外只有大模型调用**：发送的是用户选中并过滤后的消息文本，发往用户自己配置的服务商。
 
 ---
