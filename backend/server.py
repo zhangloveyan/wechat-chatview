@@ -1712,7 +1712,6 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
     @app.get("/index.html")
     def index():
         page = (WEB / "index.html").read_text(encoding="utf-8")
-        page = page.replace("<body>", '<body data-source="snapshot">', 1)
         # 给静态资源加内容哈希，避免浏览器拿旧的 app.js/style.css。
         # 之前没有版本号，每次改前端都要用户手动强刷（Ctrl+F5）才生效，
         # 否则界面上跑的还是上一版代码 —— 表现为"改了但没变化"，
@@ -1917,6 +1916,15 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
             "effective": eff,
         }, headers=PRIVATE_HEADERS)
 
+    def sync_task(sid: str) -> None:
+        """按这个群当前生效的定时设置（开关 / 时间 / 范围）更新它的任务。"""
+        g = globalcfg.load()
+        eff = groupcfg.effective(sid, g)
+        old = next((t for t in store.list_tasks() if t.get("id") == store.group_task_id(sid)), {})
+        name = viewer.sessions.get(sid, {}).get("name") or (old.get("names") or [sid])[0]
+        store.sync_group_task(sid, name, bool(eff.get("schedOn")),
+                              eff.get("schedTime") or "23:30", eff.get("schedRange") or "今日")
+
     @app.post("/api/group-config")
     def group_cfg_save(payload: dict):
         sid = (payload or {}).get("sid")
@@ -1924,6 +1932,7 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
             raise HTTPException(400, "缺少 sid")
         try:
             saved = groupcfg.save(sid, payload or {})
+            sync_task(sid)
             return JSONResponse({"sid": sid, "own": saved}, headers=PRIVATE_HEADERS)
         except OSError as exc:
             raise HTTPException(500, f"写入失败：{exc}") from None
@@ -1934,6 +1943,7 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         if not isinstance(sid, str) or not sid:
             raise HTTPException(400, "缺少 sid")
         ok = groupcfg.reset(sid)
+        store.delete_task(store.group_task_id(sid))   # 回到跟随全局 = 没有定时
         return JSONResponse({"sid": sid, "reset": ok}, headers=PRIVATE_HEADERS)
 
     # ---------- 模型库 ----------
@@ -2149,16 +2159,6 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
     def tasks_get():
         return JSONResponse({"items": store.list_tasks()}, headers=PRIVATE_HEADERS)
 
-    @app.post("/api/tasks")
-    def tasks_save(payload: dict):
-        items = (payload or {}).get("items")
-        if not isinstance(items, list):
-            raise HTTPException(400, "items 必须是数组")
-        try:
-            return JSONResponse({"items": store.save_tasks(items)}, headers=PRIVATE_HEADERS)
-        except OSError as exc:
-            raise HTTPException(500, f"写入失败：{exc}") from None
-
     @app.post("/api/tasks/run")
     def tasks_run(payload: dict):
         """手动触发一次，方便验证配置对不对（不等定时）。"""
@@ -2166,15 +2166,20 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         task = next((t for t in store.list_tasks() if t.get("id") == tid), None)
         if task is None:
             raise HTTPException(404, "任务不存在")
+        # 有调度器就走调度器：和定时执行共用一把锁，避免同时调用两次模型
+        runner = scheduler or store.Scheduler(run_task)
         try:
-            ok, note = run_task(task)
+            got = runner.run_now(task)
         except ai.AIError as exc:
             return JSONResponse({"ok": False, "code": exc.code, "message": exc.message},
                                 status_code=exc.status, headers=PRIVATE_HEADERS)
         except Exception as exc:  # noqa: BLE001
             return JSONResponse({"ok": False, "message": f"{type(exc).__name__}: {exc}"},
                                 status_code=500, headers=PRIVATE_HEADERS)
-        store.mark_run(tid, ok, note)
+        if got is None:
+            return JSONResponse({"ok": False, "message": "有任务正在执行，请稍后再试"},
+                                status_code=409, headers=PRIVATE_HEADERS)
+        ok, note = got
         return JSONResponse({"ok": ok, "note": note}, headers=PRIVATE_HEADERS)
 
     @app.get("/api/avatar")

@@ -6,7 +6,7 @@
 
 ![群消息日报](docs/images/daily-report.png)
 
-> 截图使用的是内置演示数据，非真实聊天记录。
+> 截图中的聊天内容均为虚构，非真实聊天记录。
 
 ---
 
@@ -257,9 +257,6 @@ chatview 不登录账号、不向微信写任何东西、不注入代码、不�
 | `python scripts/dev.py status` | 查看服务状态 |
 | `python scripts/dev.py verify` | 接口断言 + 页面检查 + 截图 |
 | `python backend/test_wal_sync.py` | 同步层测试 |
-| `python tools/readme_shots.py` | 用演示数据重新生成 README 截图 |
-
-不连后端时，直接用浏览器打开 `frontend/index.html` 就会进入演示模式，使用 `frontend/mock.js` 的假数据。
 
 已知问题见 [docs/DESIGN.md](docs/DESIGN.md#12-已知问题与演进方向)，功能规划见 [docs/ROADMAP.md](docs/ROADMAP.md)。
 

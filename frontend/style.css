@@ -441,7 +441,8 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .task .t-sess{display:flex;gap:4px;flex-wrap:wrap;margin-top:5px}
 .task .t-act{display:flex;gap:6px;flex:0 0 auto;align-items:center;white-space:nowrap}
 .mini-btn{height:30px;padding:0 10px;border:1px solid var(--line);border-radius:6px;font-size:var(--fs-xs);color:var(--text-2);background:var(--card);white-space:nowrap;flex:0 0 auto}
-.mini-btn:hover{border-color:var(--accent-line);color:var(--accent-ink)}
+.mini-btn:hover:not([disabled]){border-color:var(--accent-line);color:var(--accent-ink)}
+.mini-btn[disabled]{cursor:default;opacity:.6}
 
 /* ================= 设置页：左导航 + 右详情 =================
    参考微信设置页的组织方式：左边竖向分组，右边就是这组的详情。

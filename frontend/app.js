@@ -1,9 +1,7 @@
-/* 本地快照（/api/*）和静态演示（mock.js）共用同一渲染层。 */
+/* chatview 前端：数据全部来自本机服务的 /api/*。 */
 (function () {
   "use strict";
 
-  var mock = window.MockSource || {};
-  var snapshot = document.body.dataset.source === "snapshot";
   var $ = function (id) { return document.getElementById(id); };
 
   var LS = {
@@ -13,7 +11,7 @@
 
   /* ================= 状态 ================= */
   var st = {
-    self: snapshot ? { name: "我", username: "" } : (mock.self || { name: "我", username: "me" }),
+    self: { name: "我", username: "" },
     sessions: [],
     hidden: [],        // 非聊天对象（公众号/系统号），接口层过滤，不显示
     collapsedIds: [],  // 用户手动折叠的会话 id（存后端，只影响列表显示）
@@ -61,24 +59,32 @@
   function todayStart() { var d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }
   function fmtMD(t) { var d = new Date(t); return (d.getMonth() + 1) + "月" + d.getDate() + "日"; }
 
-  var COLORS = ["#5b8def", "#e8734a", "#2fa97a", "#a065d6", "#d94f6a", "#3f9fb5", "#c9973a", "#6b7f99"];
+  /* 头像底色：按 id 做 FNV-1a 哈希取色，同一个人每次颜色相同。 */
+  var COLORS = [
+    "#5b8ff9", "#61ddaa", "#65789b", "#f6bd16", "#7262fd",
+    "#78d3f8", "#9661bc", "#f6903d", "#008685", "#f08bb4",
+    "#3f7f5f", "#8d6e63", "#5c6bc0", "#26a69a", "#ef5350"
+  ];
   function colorOf(k) {
-    if (mock.avatarColor) { try { return mock.avatarColor(String(k || "")); } catch (e) {} }
-    var h = 0, s = String(k || "");
-    for (var i = 0; i < s.length; i++) h = (h * 31 + s.charCodeAt(i)) % 99991;
-    return COLORS[h % COLORS.length];
+    var s = String(k || ""), h = 2166136261;
+    for (var i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return COLORS[Math.abs(h) % COLORS.length];
   }
+  /* 头像文字：数字开头取前 3 位，中文取前 2 个字，其他取前 2 个字母大写。 */
   function initials(n) {
-    if (mock.initials) { try { var r = mock.initials(String(n || "")); if (r) return r; } catch (e) {} }
-    n = String(n || "").trim();
-    if (!n) return "?";
-    if (/[\u4e00-\u9fa5]/.test(n)) return n.length <= 2 ? n.slice(-1) : n.slice(-2);
-    return n.slice(0, 2).toUpperCase();
+    var t = String(n || "").replace(/[\s\-_（）()]/g, "");
+    if (!t) return "?";
+    if (/^\d/.test(t)) return t.slice(0, 3);
+    if (/[\u4e00-\u9fa5]/.test(t)) return t.slice(0, 2);
+    return t.slice(0, 2).toUpperCase();
   }
   function avatarHTML(name, size, key, username, has, eager) {
     var cls = size ? " " + size : "";
     var label = String(name || "");
-    var img = snapshot && username && has
+    var img = username && has
       ? '<img src="/api/avatar?u=' + encodeURIComponent(username) + '" alt=""' +
         (eager ? "" : ' loading="lazy"') + ' onerror="this.remove()">'
       : "";
@@ -211,16 +217,6 @@
   }
 
   async function fetchSessions() {
-    if (!snapshot) {
-      var mraw = await mock.listSessions();
-      var mkeep = [], mdrop = [];
-      (mraw || []).forEach(function (raw) {
-        var s = normalizeSession(raw);
-        if (!s) return;
-        if (isChatSession(s)) mkeep.push(s); else mdrop.push(s);
-      });
-      return { self: mock.self, sessions: mkeep, hidden: mdrop };
-    }
     var result = await readAPI("/api/sessions");
     if (!result || typeof result !== "object") throw new Error("Invalid session response");
     var self = result.self && typeof result.self === "object"
@@ -265,7 +261,6 @@
   }
 
   async function fetchPage(sid, before) {
-    if (!snapshot) return mock.fetchMessages(sid, before, 30);
     var params = new URLSearchParams({ session: sid, limit: "30" });
     if (before !== null && before != null) params.set("before", before);
     var result = await readAPI("/api/messages", params);
@@ -396,7 +391,7 @@
      之前这份缓存从没从后端加载过，永远是 cfgOf 造的全局默认值，导致：
        - 生成时用的是全局提示词，群里选的提示词不生效
        - 群里的过滤开关 / 词库不生效
-       - 保存面板后 syncTaskFromCfg 读到 schedOn=false，定时任务建不起来
+       - 保存面板后读到的 schedOn 永远是 false，定时任务建不起来
      现在：打开面板、保存面板、点生成前，都用后端算好的生效值覆盖缓存。 */
   function applyGroupCfg(sid, eff) {
     if (!sid || !eff) return cfgOf(sid);
@@ -494,7 +489,7 @@
           "</div></div>";
       }).join("");
     }
-    $("footStat").textContent = st.sessions.length + " 个聊天" + (snapshot ? "" : " · 演示");
+    $("footStat").textContent = st.sessions.length + " 个聊天";
     renderCollapseEntry();
   }
 
@@ -563,14 +558,6 @@
   }
 
   async function setSessionCollapsed(sid, on) {
-    if (!snapshot) {
-      st.collapsedIds = on ? st.collapsedIds.concat([sid]).filter(function (v, i, a) { return a.indexOf(v) === i; })
-                           : st.collapsedIds.filter(function (x) { return x !== sid; });
-      renderSessions();
-      if (st.collapseOpen) renderCollapsedPage();
-      toast(on ? "已折叠" : "已取消折叠");
-      return;
-    }
     try {
       var resp = await fetch("/api/collapsed", {
         method: "POST",
@@ -675,11 +662,6 @@
 
   function imgCard(md) {
     var w = Number(md.w) || 200, h = Number(md.h) || 150;
-    if (!snapshot) staticOrMockImage(md, w, h);
-    if (!snapshot) {
-      try { return mock.photo(md.alt || "", md.variant || "street", w, h); } catch (e) {}
-      return placeholder("image", md.filename || "");
-    }
     if (!md.md5) return placeholder("image", md.filename || "");
     var dim = 'style="width:' + Math.min(200, w) + "px;aspect-ratio:" + w + "/" + h + '"';
     return '<div class="msg-image" data-w="' + w + '" data-h="' + h + '" ' + dim + ">" +
@@ -688,8 +670,6 @@
       "onerror=\"this.closest('.msg-image').classList.add('failed')\">" +
       '<div class="img-fallback">图片不在本地</div></div>';
   }
-  function staticOrMockImage() { /* 占位，保持可读 */ }
-
   function renderMsg(m) {
     if (m.kind === "system") {
       return '<div class="sys-msg"><span>' + esc(m.text) + "</span></div>";
@@ -709,7 +689,7 @@
         break;
       }
       case "video": {
-        if (snapshot && md.md5) {
+        if (md.md5) {
           var w = Number(md.w) || 220, h = Number(md.h) || 150;
           // 竖屏视频按 aspect-ratio 算会撑到 380px+（220 宽 × 16/9），
           // 一屏放不下两条，选中的消息全被挤出去。限制最大高度 240。
@@ -725,17 +705,15 @@
       }
       case "file": {
         var ext = String(md.ext || "doc").toLowerCase();
-        var href = snapshot
-          ? "/api/media/file?name=" + encodeURIComponent(md.filename || "") + "&size=" + (md.size || 0)
-          : "#";
-        body = '<a class="file-card" href="' + href + '"' + (snapshot ? " download" : ' data-toast="演示模式没有文件"') + ">" +
+        var href = "/api/media/file?name=" + encodeURIComponent(md.filename || "") + "&size=" + (md.size || 0);
+        body = '<a class="file-card" href="' + href + '" download>' +
           '<div class="file-ico ' + esc(ext) + '">' + ICON.file + "</div>" +
           '<div class="file-info"><div class="file-name">' + esc(md.filename || "文件") + "</div>" +
           '<div class="file-size">' + esc(fmtSize(md.size) || ext.toUpperCase()) + "</div></div></a>";
         break;
       }
       case "emoticon": {
-        if (snapshot && md.md5) {
+        if (md.md5) {
           body = '<div class="msg-emoticon"><img src="/api/media/image?md5=' + esc(md.md5) + '" alt="" loading="lazy" ' +
             "onerror=\"this.parentNode.classList.add('failed')\">" +
             '<span class="emo-fallback">表情</span></div>';
@@ -923,8 +901,7 @@
   /* 按时间范围选中消息。
      不能只遍历 realMsgs()：页面只加载最近 30 条，群里几千条今日消息
      绝大多数不在内存里，用户必须一路往上滑才能选中——这就是"不滑就选不了"。
-     改成问服务端要该范围的 id（/api/select，只回 id 不回正文）。
-     演示模式（snapshot=false）没有后端，退回内存筛选。 */
+     改成问服务端要该范围的 id（/api/select，只回 id 不回正文）。 */
   /* 把消息加载到"能看见选中的那批"为止。
      为什么需要：页面只加载最近 28~30 条，而"昨日"选中的 53 条可能全在更早的页里
      —— 用户看到"已选 53 条"但聊天区一个高亮都没有，会以为没选中。
@@ -1002,14 +979,6 @@
   /* 取某个范围对应的消息 id。未读走 /api/unread，时间范围走 /api/select。
      两者都优先用服务端全量结果 —— 前端内存里只有最近 30 条。 */
   async function fetchRangeIds(r) {
-    if (!snapshot) {
-      // 演示模式：只能在已加载的消息里筛
-      return realMsgs().filter(function (m) {
-        if (m.kind === "system") return false;
-        if (r.kind === "unread") return false;      // 演示模式没有未读
-        return m.seq >= r.from && m.seq <= r.to;
-      }).map(function (m) { return m.id; });
-    }
     if (r.kind === "unread") {
       var resp = await fetch("/api/unread?session=" + encodeURIComponent(st.current),
                              { cache: "no-store" });
@@ -1059,18 +1028,10 @@
      （页面开着过夜，早上看不到夜里跑完的日报，必须刷新）。
      最近一次结果 / 历史 / 汇总中心各自在进入时请求，翻页也走接口。 */
   var RESULT_PAGE = 20;
-  var demoResults = [];   // 演示模式没有后端：用它模拟接口，筛选和分页规则与后端 list_results 一致
 
   async function fetchResults(opt) {
     var o = opt || {};
     var page = o.page || 1, size = o.size || RESULT_PAGE;
-    if (!snapshot) {
-      var q = String(o.q || "").trim().toLowerCase();
-      var list = demoResults.filter(function (r) {
-        return (!o.sid || r.sid === o.sid) && (!q || String(r.name || "").toLowerCase().indexOf(q) >= 0);
-      }).sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
-      return { items: list.slice((page - 1) * size, page * size), total: list.length, page: page, size: size };
-    }
     var qs = "page=" + page + "&size=" + size +
       (o.sid ? "&sid=" + encodeURIComponent(o.sid) : "") +
       (o.q ? "&q=" + encodeURIComponent(o.q) : "");
@@ -1080,7 +1041,6 @@
   }
 
   async function saveResult(rec) {
-    if (!snapshot) { demoResults.unshift(rec); return rec; }
     var resp = await fetch("/api/results", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
@@ -1091,10 +1051,6 @@
   }
 
   async function removeResult(rid) {
-    if (!snapshot) {
-      demoResults = demoResults.filter(function (r) { return r.id !== rid; });
-      return;
-    }
     var resp = await fetch("/api/results/" + encodeURIComponent(rid), { method: "DELETE" });
     if (!resp.ok) throw new Error("HTTP " + resp.status);
   }
@@ -1300,7 +1256,7 @@
     if (st.sumOpen === rid) st.sumOpen = null;
     if (st.histOpen === rid) st.histOpen = null;
     refreshResultViews();
-    toast(snapshot ? "已删除" : "已删除（演示模式）");
+    toast("已删除");
   }
 
   /* 调试用：把渲染函数挂到 window，方便在控制台/自动化里验证格式。
@@ -1548,7 +1504,6 @@
 
   async function loadPresets() {
     if (presetCache) return presetCache;
-    if (!snapshot) return [];
     try {
       presetCache = await readAPI("/api/ai/prompt-presets");
       return presetCache;
@@ -1669,7 +1624,7 @@
   async function loadMore() {
     if (st.loading || !st.hasMore || !st.current) return;
     var sid = st.current;
-    var before = snapshot ? st.nextBefore : (st.msgs[sid] && st.msgs[sid].length ? st.msgs[sid][0].seq : null);
+    var before = st.nextBefore;
     if (before == null) return;
     st.loading = true;
     var res;
@@ -1742,20 +1697,23 @@
   }
 
   function renderTasks() {
-    var html = '<div class="sum-toolbar"><span class="sum-hint">定时任务按全局管理，一条任务可覆盖多个会话</span>' +
-      '<button class="ghost" id="newTask" style="margin-left:auto;height:30px;font-size:var(--fs-md)">+ 新建任务</button></div>';
+    if (st.view !== "summary" || st.ptab !== "tasks") return;
+    var html = '<div class="sum-toolbar"><span class="sum-hint">每个群一条任务。在会话右侧的「本群配置」里打开「每天自动整理」即可新建</span></div>';
     if (!st.tasks.length) {
-      html += '<div class="load-hint" style="padding:30px 0">暂无定时任务</div>';
+      html += '<div class="load-hint" style="padding:30px 0;line-height:1.9">暂无定时任务<br>' +
+        '<span style="font-size:var(--fs-sm)">打开一个群 → 右上角 ⚙ 本群配置 → 打开「每天自动整理」</span></div>';
     }
     st.tasks.forEach(function (t) {
+      var running = st.taskRunning === t.id;
       html += '<div class="task"><div class="t-main">' +
         '<div class="t-t">' + esc(t.name) +
           '<span class="tag-sess">' + esc(t.time) + "</span>" +
           (t.on ? "" : '<span class="tag-sess">已暂停</span>') + "</div>" +
-        '<div class="t-s">' + esc(t.range) + " · " + esc(t.last || "尚无运行记录") + "</div>" +
-        '<div class="t-sess">' + (t.names || []).map(function (n) { return '<span class="tag-sess">' + esc(n) + "</span>"; }).join("") + "</div></div>" +
-        '<div class="t-act"><button class="mini-btn" data-run="' + esc(t.id) + '">立即跑</button>' +
-        '<label class="sw sm"><input type="checkbox" data-tog="' + esc(t.id) + '"' + (t.on ? " checked" : "") + '><i></i></label></div></div>';
+        '<div class="t-s">' + esc(t.range) + " · " + esc(lastRunText(t)) + "</div></div>" +
+        '<div class="t-act"><button class="mini-btn" data-run="' + esc(t.id) + '"' +
+          (st.taskRunning ? " disabled" : "") + ">" + (running ? "执行中…" : "立即执行") + "</button>" +
+        '<label class="sw sm" title="' + (t.on ? "暂停" : "启用") + '"><input type="checkbox" data-tog="' + esc(t.id) + '"' +
+          (t.on ? " checked" : "") + '><i></i></label></div></div>';
     });
     $("summaryBody").innerHTML = html;
   }
@@ -1863,8 +1821,7 @@
       var vals = cfgValues();
       var d = await cfgFetch("/api/group-config", Object.assign({ sid: st.current }, vals));
       gcfgState.own = d.own;
-      applyGroupCfg(st.current, vals);   // 先更新缓存，下面同步定时任务才读得到新的 schedOn
-      syncTaskFromCfg(st.current);
+      applyGroupCfg(st.current, vals);   // 定时任务由后端在保存时同步，这里只更新本地缓存
       if (!quiet) toast("本群配置已保存");
       return true;
     } catch (e) {
@@ -1886,8 +1843,7 @@
     try {
       await cfgFetch("/api/group-config/reset", { sid: st.current });
       toast("已重置为跟随全局");
-      await fillCfg();
-      syncTaskFromCfg(st.current);   // 重置后定时开关回到关闭，任务也要撤掉
+      await fillCfg();               // 后端重置时一并删掉了这个群的定时任务
     } catch (e) { toast("重置失败：" + e.message); }
   }
 
@@ -2389,11 +2345,6 @@
      取不到就留「—」，不报错、不阻塞页面。 */
   var wxInfoLoaded = false;
   async function loadWechatInfo() {
-    if (!snapshot) {
-      $("wxVersion").textContent = "演示模式";
-      $("wxDataDir").textContent = "—";
-      return;
-    }
     if (wxInfoLoaded) return;
     try {
       var d = await readAPI("/api/wechat/info");
@@ -2416,7 +2367,7 @@
     var hasSet = {};
     /* 哪些天有消息必须问服务端。原来遍历 realMsgs()（只有最近 30 条），
        导致日历上只有"最近看过的那天"有圆点，翻上个月全是空白。 */
-    if (snapshot && st.current) {
+    if (st.current) {
       var mFrom = new Date(y, mo, 1).getTime();
       var mTo = new Date(y, mo + 1, 0, 23, 59, 59).getTime();
       var p = new URLSearchParams({
@@ -2484,9 +2435,9 @@
     /* 取消息源：必须走接口，不能用 realMsgs()。
        选中可能横跨几万条（"全选"能到 10369 条），而页面只加载最近 30 条，
        拿内存里的数据去拼 prompt 会静默丢掉绝大部分 —— 用户以为总结的是全部，
-       实际只有几十条。演示模式没有后端时退回内存。 */
-    var source;
-    if (snapshot && sel.size) {
+       实际只有几十条。 */
+    var source = [];
+    if (sel.size) {
       try {
         var resp = await fetch("/api/messages/byids", {
           method: "POST",
@@ -2502,8 +2453,6 @@
         source = realMsgs().filter(function (m) { return sel.has(m.id); });
         toast("取选中消息失败，改用当前页数据：" + e.message);
       }
-    } else {
-      source = realMsgs().filter(function (m) { return sel.has(m.id); });
     }
 
     source.forEach(function (m) {
@@ -3120,11 +3069,8 @@
 
     try {
       // 先取本群生效配置（提示词 / 模型 / 过滤）和最新的提示词列表，群面板改过的设置才会用上
-      var gc = cfgOf(st.current);
-      if (snapshot) {
-        var got = await Promise.all([loadGroupCfg(st.current), pmRefreshItems()]);
-        gc = got[0];
-      }
+      var got = await Promise.all([loadGroupCfg(st.current), pmRefreshItems()]);
+      var gc = got[0];
       // 和 buildPromptText 取的是同一个模板；归档时按它的段落标题渲染
       var pitem = effectivePromptItem(st.current);
       var built = await buildPayload();
@@ -3134,7 +3080,7 @@
       renderResult("");
 
     var txt, usedModel = "本地摘要";
-    if (snapshot) {
+    {
       try {
         var resp = await fetch("/api/ai/summarize", {
           method: "POST",
@@ -3157,8 +3103,6 @@
         txt = localFallback(built.items);
         toast("AI 接口不可用，已用本地摘要（" + error.message + "）");
       }
-    } else {
-      txt = localFallback(built.items);
     }
 
       var plain = String(txt).replace(/<[^>]+>/g, "");
@@ -3414,6 +3358,8 @@
     if (cs) cs.addEventListener("change", cfgAutoSave);
     var cm = $("cfgModelSel");
     if (cm) cm.addEventListener("change", cfgAutoSave);
+    var cso = $("cfgSchedOn");
+    if (cso) cso.addEventListener("change", cfgAutoSave);
     var cst = $("cfgSchedTime");
     if (cst) cst.addEventListener("change", cfgAutoSave);
     var csr = $("cfgSchedRange");
@@ -3442,8 +3388,8 @@
 
     $("summaryBody").addEventListener("click", function (e) {
       // 总结记录的点击由 bindResultArea 处理，这里只管定时任务页
-      if (e.target.closest("[data-run]")) { toast("定时任务需后端常驻调度"); return; }
-      if (e.target.closest("#newTask")) { toast("新建任务待接后端"); return; }
+      var run = e.target.closest("[data-run]");
+      if (run) { runTaskNow(run.dataset.run); return; }
     });
 
     // 搜索走接口：停止输入 300ms 后再请求
@@ -3462,8 +3408,7 @@
     $("summaryBody").addEventListener("change", function (e) {
       var t = e.target.closest("[data-tog]");
       if (!t) return;
-      var task = st.tasks.find(function (x) { return x.id === t.dataset.tog; });
-      if (task) { task.on = t.checked; toast(task.name + (task.on ? " 已启用" : " 已暂停")); renderTasks(); }
+      toggleTask(t.dataset.tog, t.checked);
     });
 
     /* 外观切换从顶部的月亮图标移到设置页 —— 这是个很少改的偏好，
@@ -4264,7 +4209,7 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
        原来直接 realMsgs().filter()，选中的消息只要不在当前页就会提示
        "不在当前已加载范围"，等于导出功能对大多数选中无效。 */
     var items;
-    if (snapshot) {
+    {
       toast("正在取选中消息…");
       try {
         var resp = await fetch("/api/messages/byids", {
@@ -4281,8 +4226,6 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
         toast("导出失败：" + e.message);
         return;
       }
-    } else {
-      items = realMsgs().filter(function (m) { return sel.has(m.id); });
     }
     if (!items.length) { toast("没有可导出的消息"); return; }
 
@@ -4306,10 +4249,9 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
   }
 
   /* ================= 定时任务（本群配置 → 任务列表） ================= */
-  /* 任务列表每次用到都从接口取。后端调度器跑完会写 last / lastOk / lastNote，
-     前端拿旧副本整表 POST 回去，会把这些运行记录覆盖掉。 */
+  /* 任务列表每次用到都从接口取，前端不写任务：
+     任务由后端在保存群配置时派生，运行记录由调度器写。 */
   async function loadTasks() {
-    if (!snapshot) return st.tasks;
     var resp = await fetch("/api/tasks", { cache: "no-store" });
     if (!resp.ok) throw new Error("HTTP " + resp.status);
     var d = await resp.json();
@@ -4323,57 +4265,51 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
       (task.lastOk === false ? "（失败" + (task.lastNote ? "：" + task.lastNote : "") + "）" : "");
   }
 
-  function pushTasks() {
-    // 任务存到服务端，由后端调度：页面关掉也会执行
-    if (!snapshot) return;
-    return fetch("/api/tasks", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ items: st.tasks })
-    }).then(function (r) {
-      if (!r.ok) throw new Error("HTTP " + r.status);
-      return r.json();
-    }).catch(function (e) {
-      toast("任务保存失败：" + e.message);
-    });
+  /* 任务列表里的「立即执行」：同步执行，可能要几十秒，期间按钮显示执行中。 */
+  async function runTaskNow(tid) {
+    if (st.taskRunning) { toast("有任务正在执行，请稍候"); return; }
+    st.taskRunning = tid;
+    renderTasks();
+    try {
+      var resp = await fetch("/api/tasks/run", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ id: tid })
+      });
+      var d = {};
+      try { d = await resp.json(); } catch (e) {}
+      if (!resp.ok || !d.ok) toast("执行失败：" + (d.message || d.note || "HTTP " + resp.status));
+      else toast("执行完成：" + (d.note || "已生成"));
+    } catch (e) {
+      toast("执行失败：" + e.message);
+    } finally {
+      st.taskRunning = null;
+    }
+    refreshResultViews();
+    try { await loadTasks(); } catch (e) {}
+    renderTasks();
   }
 
-  async function syncTaskFromCfg(sid) {
-    var cfg = cfgOf(sid);
-    var s = sessionById(sid);
-    if (!s) return;
+  /* 任务列表里的开关：改的是这个群的「每天自动整理」，后端据此更新任务。
+     和本群配置面板里的开关是同一个值，两边不会对不上。 */
+  async function toggleTask(tid, on) {
+    var task = st.tasks.find(function (t) { return t.id === tid; });
+    var sid = task && task.sids && task.sids[0];
+    if (!sid) { toast("这个任务没有绑定会话"); return; }
     try {
-      await loadTasks();      // 先取最新列表再改，否则会用旧副本覆盖后端
+      var resp = await fetch("/api/group-config", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sid: sid, schedOn: on })
+      });
+      if (!resp.ok) throw new Error("HTTP " + resp.status);
+      if (st.cfg[sid]) st.cfg[sid].schedOn = on;
+      toast(task.name + (on ? " 已启用" : " 已暂停"));
     } catch (e) {
-      toast("任务保存失败：读取任务列表失败（" + e.message + "）");
-      return;
+      toast("保存失败：" + e.message);
     }
-    var id = "task_" + sid;
-    var idx = st.tasks.findIndex(function (t) { return t.id === id; });
-    if (!cfg.schedOn) {
-      if (idx >= 0) st.tasks.splice(idx, 1);
-      pushTasks();
-      return;
-    }
-    var old = idx >= 0 ? st.tasks[idx] : {};
-    var task = {
-      id: id,
-      name: s.name + " 每日整理",
-      time: cfg.schedTime,
-      range: cfg.schedRange,
-      on: true,
-      // 运行记录由后端调度器维护，原样保留（原来写成 cfg.last，群配置里没有这个字段，每次保存都被清空）
-      last: old.last || "",
-      lastOk: old.lastOk,
-      lastNote: old.lastNote || "",
-      names: [s.name],
-      sids: [sid],
-      // 不再把提示词正文塞进任务：后端按「群配置 → 全局」取 promptId 对应的正文，
-      // 这样用户改了提示词，已有的定时任务也跟着生效。
-      prompt: ""
-    };
-    if (idx >= 0) st.tasks[idx] = task; else st.tasks.push(task);
-    pushTasks();
+    try { await loadTasks(); } catch (e) {}
+    renderTasks();
   }
 
   /* ================= 轮询：新消息自动出现 =================
@@ -4392,7 +4328,7 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
   }
 
   async function pollOnce() {
-    if (!snapshot || document.hidden) return;
+    if (document.hidden) return;
     if (st.loading || st.genTimer) return;      // 正在加载或生成时让路
 
     var res;
@@ -4472,18 +4408,16 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
     st.sessionStatus = "ready";
 
     // 折叠状态存后端，加载一次；失败就当没折叠，不影响主流程
-    if (snapshot) {
-      try {
-        var cd = await readAPI("/api/collapsed");
-        st.collapsedIds = (cd && cd.ids) || [];
-      } catch (e) {
-        st.collapsedIds = [];
-      }
+    try {
+      var cd = await readAPI("/api/collapsed");
+      st.collapsedIds = (cd && cd.ids) || [];
+    } catch (e) {
+      st.collapsedIds = [];
     }
 
     $("meAvatar").style.background = colorOf(st.self.username || st.self.name || "");
     $("meAvatar").innerHTML = "<span>" + esc(initials(st.self.name || "")) + "</span>" +
-      ((snapshot && st.self.avatar) ? '<img src="/api/avatar?u=' + encodeURIComponent(st.self.username) + '" alt="" onerror="this.remove()">' : "");
+      (st.self.avatar ? '<img src="/api/avatar?u=' + encodeURIComponent(st.self.username) + '" alt="" onerror="this.remove()">' : "");
     $("meName").textContent = st.self.name || "本地记录";
     renderSessions();
 

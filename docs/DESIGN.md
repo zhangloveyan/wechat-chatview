@@ -56,7 +56,7 @@
 | 存储与调度 | `backend/store.py` | 总结结果、定时任务、折叠状态；定时调度 |
 | 监控 | `backend/monitor.py` | 进程资源采样与告警 |
 | 托管 | `scripts/supervisor.py` | 持有 server 子进程，退出或无响应时重启 |
-| 前端 | `frontend/` | 原生 JS 单页，无构建步骤；`mock.js` 提供演示数据 |
+| 前端 | `frontend/` | 原生 JS 单页，无构建步骤；数据全部来自本机 `/api/*` |
 
 ### 2.2 进程与线程
 
@@ -293,7 +293,11 @@ WAL 头（32 字节）： magic | version | page_size | cp_seq[12,16) | salt1 | 
 5. `POST /api/ai/summarize`，带上群选的 `modelId`；
 6. 渲染并归档到 `/api/results`。接口失败时退回本地摘要（只统计发言人和时间范围）。
 
-**定时任务**（后端发起）：`scheduler` 每 30 秒检查一次，到点按任务的时间范围取消息，走同样的过滤和模板，结果直接写入结果库。任务串行执行，同一分钟不重复。
+**定时任务**（后端发起）：`scheduler` 每 30 秒检查一次，到点按任务的时间范围取消息，走同样的过滤和模板，结果直接写入结果库。任务串行执行，同一分钟不重复；任务页的「立即执行」和定时执行共用一把锁。
+
+任务不单独编辑，由群配置派生：保存群配置时，后端按这个群的「每天自动整理」开关、时间和范围更新 `task_<sid>`（关掉只标记暂停，重置群配置时删除），运行记录（`last` `lastOk` `lastNote`）由调度器写，保存配置时保留。
+
+前端不缓存总结记录：最近一次结果、历史、汇总中心在进入时各自请求 `/api/results`，历史和汇总中心分页加载。后端生成的新结果不刷新页面也能看到。
 
 ### 7.3 模板与段落标题
 
@@ -315,10 +319,12 @@ WAL 头（32 字节）： magic | version | page_size | cp_seq[12,16) | salt1 | 
 | 字段 | 含义 |
 |---|---|
 | `id` `sid` `name` `type` | 记录与会话 |
-| `date` `hm` `count` `range` `task` | 生成时间、消息数、时间范围、定时任务名 |
+| `ts` | 生成时间（毫秒），排序、分页、日期显示都以它为准 |
+| `date` `hm` | 由 `ts` 推出（`2026-12-01`、`08:00`），只为直接看文件时好读；早期记录有「11月30日」写法 |
+| `count` `range` `task` | 消息数、时间范围、定时任务名 |
 | `model` | 接口实际返回的模型名 |
 | `promptId` `promptLabel` `labels` | 使用的模板及当时的段落标题，之后改模板不影响旧记录 |
-| `body` | 手动生成存渲染后的 HTML；定时任务存模型原文，前端加载时再渲染 |
+| `body` | 模型原文，前端显示时再渲染；早期手动生成的记录存的是渲染后的 HTML，原样显示 |
 
 ### 7.6 渲染与导出
 
@@ -339,8 +345,8 @@ WAL 头（32 字节）： magic | version | page_size | cp_seq[12,16) | salt1 | 
 | 配置 | `GET/POST /api/global-config`，`GET/POST /api/group-config`，`POST /api/group-config/reset` |
 | 模型库 | `GET /api/models`，`POST /api/models/select` `create` `update` `delete`，`POST /api/ai/test` |
 | 提示词库 | `GET /api/prompts`，`POST /api/prompts/select` `save` `restore` `create` `delete` |
-| 总结 | `POST /api/ai/summarize`，`GET/POST /api/results`，`DELETE /api/results/{rid}` |
-| 定时与界面状态 | `GET/POST /api/tasks`，`POST /api/tasks/run`，`GET/POST /api/collapsed` |
+| 总结 | `POST /api/ai/summarize`，`GET /api/results?sid=&q=&page=&size=`（分页，返回 `total`），`POST /api/results`，`DELETE /api/results/{rid}` |
+| 定时与界面状态 | `GET /api/tasks`，`POST /api/tasks/run`，`GET/POST /api/collapsed` |
 | 运行状态 | `GET /api/status` `/api/health` `/api/wechat/info` |
 
 口径说明：

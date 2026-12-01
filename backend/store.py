@@ -129,23 +129,31 @@ def list_tasks() -> list[dict]:
     return got if isinstance(got, list) else []
 
 
-def save_tasks(tasks: list[dict]) -> list[dict]:
-    with _LOCK:
-        clean = [t for t in (tasks or []) if isinstance(t, dict) and t.get("id")]
-        _write(TASKS_PATH, clean)
-        return clean
+def group_task_id(sid: str) -> str:
+    return f"task_{sid}"
 
 
-def upsert_task(task: dict) -> dict:
+def sync_group_task(sid: str, name: str, on: bool, when: str, range_: str) -> dict | None:
+    """按群配置的定时设置更新这个群的任务（每群一条，id = task_<sid>）。
+
+    任务由后端在保存群配置时派生，前端不再整表写回 —— 原来前端拿旧副本
+    POST 整个列表，会把调度器刚写的 last / lastOk / lastNote 覆盖掉。
+    关掉定时只把任务标成暂停（on=False），任务页还能看到并重新打开；
+    从没开过定时的群不建任务。运行记录原样保留。
+    """
     with _LOCK:
         got = list_tasks()
-        tid = task.get("id")
-        for i, old in enumerate(got):
-            if old.get("id") == tid:
-                got[i] = {**old, **task}
-                break
-        else:
+        tid = group_task_id(sid)
+        old = next((t for t in got if t.get("id") == tid), None)
+        if old is None and not on:
+            return None
+        task = {**(old or {}), "id": tid, "name": f"{name} 每日整理", "time": when,
+                "range": range_, "on": bool(on), "names": [name], "sids": [sid]}
+        task.setdefault("prompt", "")     # 空 = 运行时按群配置取提示词
+        if old is None:
             got.append(task)
+        else:
+            got[got.index(old)] = task
         _write(TASKS_PATH, got)
         return task
 
@@ -198,6 +206,25 @@ class Scheduler:
         self.thread.start()
         return self
 
+    def run_now(self, task: dict) -> tuple[bool, str] | None:
+        """手动立即执行。和定时执行共用一把锁：已有任务在跑时返回 None，不并发调用模型。"""
+        if not self._running.acquire(blocking=False):
+            return None
+        try:
+            return self._run(task)
+        finally:
+            self._running.release()
+
+    def _run(self, task: dict) -> tuple[bool, str]:
+        """执行一次并记录结果。异常照样记下失败原因后再抛给调用方。"""
+        try:
+            ok, note = self.runner(task)
+        except Exception as exc:          # noqa: BLE001
+            mark_run(task["id"], False, getattr(exc, "message", "") or f"{type(exc).__name__}: {exc}")
+            raise
+        mark_run(task["id"], ok, note)
+        return ok, note
+
     def _loop(self) -> None:
         while not self.stop.is_set():
             try:
@@ -221,11 +248,9 @@ class Scheduler:
                 return                     # 上一个还没跑完，等下一轮
             try:
                 self.log(f"[sched] 开始执行任务 {task.get('name')}（{when}）")
-                ok, note = self.runner(task)
-                mark_run(task["id"], ok, note)
+                ok, note = self._run(task)
                 self.log(f"[sched] 任务 {task.get('name')} 结束：{'成功' if ok else '失败'} {note[:80]}")
-            except Exception as exc:      # noqa: BLE001
-                mark_run(task["id"], False, f"{type(exc).__name__}: {exc}")
+            except Exception as exc:      # noqa: BLE001  失败原因已由 _run 记下
                 self.log(f"[sched] 任务 {task.get('id')} 失败：{exc}")
             finally:
                 self._running.release()
