@@ -23,7 +23,10 @@
     total: {},         // sid -> 该会话总消息数（来自 /api/messages 的 total）
     sel: {},           // sid -> Set(mid)
     range: {},         // sid -> {from,to,label,day}
-    results: [],       // 生成结果
+    // 总结记录不在前端存全量：各区域进入时从接口取，翻页走接口（见 fetchResults）
+    latest: { sid: null, rec: null, loading: false, error: false },       // 最近一次结果（当前会话）
+    hist: { sid: null, items: [], total: 0, page: 0, loading: false, error: false },
+    sum: { q: "", items: [], total: 0, page: 0, loading: false, error: false },
     tasks: [],
     cfg: {},           // sid -> 本群配置
     gcfg: null,        // 全局配置
@@ -37,7 +40,6 @@
     detail: null,
     histOpen: null,
     collapsed: LS.get("chatview.resultcollapsed", "0") === "1",
-    currentResult: {},
     genTimer: null,
     generating: false,   // 生成中：防重复点击 + 让 UI 显示忙碌态
     uiDefaults: null,    // 后端下发的默认配置（过滤词库/定时值等），null = 用最小兜底
@@ -478,9 +480,7 @@
         var on = (s.id === st.current && st.view === "chat") ? " active" : "";
         var pin = s.pinned ? " pinned" : "";
         var un = s.unread || 0;
-        var cnt = st.results.filter(function (r) { return r.sid === s.id; }).length;
         var mark = un > 0 ? '<span class="badge-unread">' + (un > 99 ? "99+" : un) + "</span>" : "";
-        var sum = cnt ? '<span class="badge-sum">' + cnt + "份</span>" : "";
         var tag = (s.type === "room" && !/群$/.test(s.name)) ? '<span class="badge-tag">群</span>' : "";
         var draft = s.draft ? " draft" : "";
         var preview = s.draft ? s.draft : (s.lastText || "");
@@ -490,18 +490,12 @@
             '<div class="s-row"><div class="s-name">' + esc(s.name) + tag + "</div>" +
             '<div class="s-time">' + (s.lastTime ? fmtListTime(s.lastTime) : "") + "</div></div>" +
             '<div class="s-row"><div class="s-prev' + draft + '">' + esc(preview) + "</div>" +
-            '<div class="s-meta">' + sum + mark + "</div></div>" +
+            '<div class="s-meta">' + mark + "</div></div>" +
           "</div></div>";
       }).join("");
     }
     $("footStat").textContent = st.sessions.length + " 个聊天" + (snapshot ? "" : " · 演示");
     renderCollapseEntry();
-    $("navSumCount").textContent = st.results.length;
-    if (st.current) {
-      var openCnt = st.results.filter(function (r) { return r.sid === st.current; }).length;
-      var tabHist = document.querySelector('.tab[data-tab="hist"]');
-      if (tabHist) tabHist.textContent = "历史";
-    }
   }
 
   /* ================= 折叠 =================
@@ -1060,15 +1054,162 @@
     });
   }
 
-  /* ================= 结果区 ================= */
-  function currentResult() {
-    var id = st.currentResult[st.current];
-    var list = st.results.filter(function (r) { return r.sid === st.current; });
-    if (id) {
-      var hit = list.find(function (r) { return r.id === id; });
-      if (hit) return hit;
+  /* ================= 总结记录：数据都从接口取 =================
+     前端不维护「全部结果」：定时任务在后端生成，前端的副本只会过时
+     （页面开着过夜，早上看不到夜里跑完的日报，必须刷新）。
+     最近一次结果 / 历史 / 汇总中心各自在进入时请求，翻页也走接口。 */
+  var RESULT_PAGE = 20;
+  var demoResults = [];   // 演示模式没有后端：用它模拟接口，筛选和分页规则与后端 list_results 一致
+
+  async function fetchResults(opt) {
+    var o = opt || {};
+    var page = o.page || 1, size = o.size || RESULT_PAGE;
+    if (!snapshot) {
+      var q = String(o.q || "").trim().toLowerCase();
+      var list = demoResults.filter(function (r) {
+        return (!o.sid || r.sid === o.sid) && (!q || String(r.name || "").toLowerCase().indexOf(q) >= 0);
+      }).sort(function (a, b) { return (b.ts || 0) - (a.ts || 0); });
+      return { items: list.slice((page - 1) * size, page * size), total: list.length, page: page, size: size };
     }
-    return list[0] || null;
+    var qs = "page=" + page + "&size=" + size +
+      (o.sid ? "&sid=" + encodeURIComponent(o.sid) : "") +
+      (o.q ? "&q=" + encodeURIComponent(o.q) : "");
+    var resp = await fetch("/api/results?" + qs, { cache: "no-store" });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    return resp.json();
+  }
+
+  async function saveResult(rec) {
+    if (!snapshot) { demoResults.unshift(rec); return rec; }
+    var resp = await fetch("/api/results", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(rec)
+    });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    return resp.json();
+  }
+
+  async function removeResult(rid) {
+    if (!snapshot) {
+      demoResults = demoResults.filter(function (r) { return r.id !== rid; });
+      return;
+    }
+    var resp = await fetch("/api/results/" + encodeURIComponent(rid), { method: "DELETE" });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+  }
+
+  /* 当前页面上已经取到的某条记录（导出、删除确认用）。 */
+  function findLoaded(rid) {
+    if (st.latest.rec && st.latest.rec.id === rid) return st.latest.rec;
+    var pick = function (r) { return r.id === rid; };
+    return st.hist.items.find(pick) || st.sum.items.find(pick) || null;
+  }
+
+  /* 正文：新记录存模型原文，显示时渲染；早期记录存的是渲染好的 HTML，原样用。
+     渲染结果挂在取回的对象上（_html），不会写回后端。 */
+  function recHtml(rec) {
+    if (!rec) return "";
+    if (rec._html == null) {
+      var b = String(rec.body || "");
+      rec._html = /^\s*</.test(b) ? b : normBody(b, rec.labels);
+    }
+    return rec._html;
+  }
+
+  /* 时间一律按 ts 算。存下来的 date 早期有「11月30日」「2026-11-30」两种写法，
+     按它分组会把同一天拆成两组，所以不再用来显示。 */
+  function recTs(rec) { return Number(rec && rec.ts) || 0; }
+  function recDayKey(rec) { var t = recTs(rec); return t ? dayKey(t) : String(rec.date || ""); }
+  function recDay(rec) {
+    var t = recTs(rec);
+    if (!t) return String(rec.date || "");
+    var y = new Date(t).getFullYear();
+    return (y === new Date().getFullYear() ? "" : y + "年") + fmtMD(t);
+  }
+  function recHM(rec) {
+    var t = recTs(rec);
+    if (!t) return String(rec.hm || "");
+    var d = new Date(t);
+    return pad(d.getHours()) + ":" + pad(d.getMinutes());
+  }
+
+  /* 最近一次结果：切换会话、生成、删除后各取一次。 */
+  async function loadLatest(sid) {
+    var keep = st.latest.sid === sid ? st.latest.rec : null;   // 同一会话重拉时先保留旧的，避免闪成「加载中」
+    st.latest = { sid: sid, rec: keep, loading: true, error: false };
+    renderResult();
+    var got = null;
+    try { got = await fetchResults({ sid: sid, size: 1 }); } catch (e) { got = null; }
+    // 期间切了会话，或已被刚生成的结果覆盖（loading=false），就丢掉这次响应
+    if (st.latest.sid !== sid || !st.latest.loading) return;
+    st.latest = { sid: sid, rec: (got && got.items && got.items[0]) || null, loading: false, error: !got };
+    renderResult();
+  }
+
+  /* 分页列表（历史、汇总中心共用）。reset=true 从第 1 页重拉，否则取下一页追加。
+     total 来自接口，page * size < total 就还有下一页。
+     翻页期间插入新记录会让下一页重复出现一条，按 id 去重。
+     token：搜索时连续发请求，只认最后一次的响应。 */
+  async function loadPaged(box, query, reset, render) {
+    if (!reset && (box.loading || !hasNextPage(box))) return;
+    var my = box.token = (box.token || 0) + 1;
+    var page = reset ? 1 : box.page + 1;
+    box.loading = true;
+    box.resetting = !!reset;   // 从第 1 页重拉期间，旧的 total 不能当新结果显示
+    render();
+    var got;
+    try {
+      got = await fetchResults(Object.assign({ page: page, size: RESULT_PAGE }, query));
+    } catch (e) {
+      if (box.token !== my) return;
+      box.loading = false;
+      box.error = true;
+      render();
+      return;
+    }
+    if (box.token !== my) return;
+    var items = reset ? [] : box.items.slice();
+    var seen = {};
+    items.forEach(function (r) { seen[r.id] = 1; });
+    (got.items || []).forEach(function (r) {
+      if (!seen[r.id]) { seen[r.id] = 1; items.push(r); }
+    });
+    box.items = items;
+    box.total = got.total || 0;
+    box.page = page;
+    box.loading = false;
+    box.error = false;
+    render();
+  }
+
+  function hasNextPage(box) { return box.page * RESULT_PAGE < box.total; }
+
+  function loadHist(reset) {
+    if (!st.current) return;
+    if (st.hist.sid !== st.current) {
+      st.hist = { sid: st.current, items: [], total: 0, page: 0, loading: false, error: false };
+    }
+    return loadPaged(st.hist, { sid: st.current }, reset, renderHist);
+  }
+
+  function loadSummary(reset) {
+    return loadPaged(st.sum, { q: st.sum.q }, reset, renderSummary);
+  }
+
+  /* 增删记录后，把当前看得见的区域按接口重拉一遍。 */
+  function refreshResultViews() {
+    if (st.current) loadLatest(st.current);
+    if (st.tab === "hist" && st.current) loadHist(true);
+    if (st.view === "summary" && st.ptab === "all") loadSummary(true);
+  }
+
+  /* 列表空状态：加载中 / 失败可重试 / 真的没有。 */
+  function listHint(box, emptyHtml, pad) {
+    var style = ' style="padding:' + pad + ' 0;line-height:1.9"';
+    if (box.loading) return '<div class="load-hint"' + style + ">加载中…</div>";
+    if (box.error) return '<div class="load-hint"' + style + '>加载失败 <button type="button" data-reload style="text-decoration:underline">重试</button></div>';
+    return '<div class="load-hint"' + style + ">" + emptyHtml + "</div>";
   }
 
   /* ================= 结果的删除 =================
@@ -1077,13 +1218,13 @@
   /* 删除结果：先弹确认，确认后调 DELETE /api/results/{id}。
      后端接口早就有（store.delete_result），只是前端一直没接。 */
   function askDeleteResult(rid) {
-    var rec = st.results.find(function (r) { return r.id === rid; });
+    var rec = findLoaded(rid);
     if (!rec) { toast("找不到这条结果"); return; }
     showConfirm({
       title: "删除这条总结？",
       lines: [
         rec.name || "这条总结",
-        (rec.date || "") + " " + (rec.hm || "") + " · " + rec.count + " 条",
+        recDay(rec) + " " + recHM(rec) + " · " + rec.count + " 条",
       ],
       note: "删除后无法恢复。",
       okText: "删除",
@@ -1150,29 +1291,16 @@
   }
 
   async function deleteResult(rid) {
-    if (!snapshot) {
-      st.results = st.results.filter(function (r) { return r.id !== rid; });
-      if (st.sumOpen === rid) st.sumOpen = null;
-      if (st.histOpen === rid) st.histOpen = null;
-      renderResult(); renderHist(); renderSummary();
-      toast("已删除（演示模式）");
-      return;
-    }
     try {
-      var resp = await fetch("/api/results/" + encodeURIComponent(rid), { method: "DELETE" });
-      if (!resp.ok) throw new Error("HTTP " + resp.status);
-      st.results = st.results.filter(function (r) { return r.id !== rid; });
-      if (st.sumOpen === rid) st.sumOpen = null;
-      if (st.histOpen === rid) st.histOpen = null;
-      // 清掉该会话的"当前结果"指针，否则「最近一次结果」还指向已删的那条
-      Object.keys(st.currentResult).forEach(function (sid) {
-        if (st.currentResult[sid] === rid) delete st.currentResult[sid];
-      });
-      renderResult(); renderHist(); renderSummary(); renderSessions();
-      toast("已删除");
+      await removeResult(rid);
     } catch (e) {
       toast("删除失败：" + e.message);
+      return;
     }
+    if (st.sumOpen === rid) st.sumOpen = null;
+    if (st.histOpen === rid) st.histOpen = null;
+    refreshResultViews();
+    toast(snapshot ? "已删除" : "已删除（演示模式）");
   }
 
   /* 调试用：把渲染函数挂到 window，方便在控制台/自动化里验证格式。
@@ -1199,7 +1327,7 @@
   /* 信息行：时间 · 条数 · 范围 · 模板 · 模型。三处字段和顺序完全一样。 */
   function resultMeta(rec) {
     return [
-      ((rec.date || "") + " " + (rec.hm || "")).trim(),
+      (recDay(rec) + " " + recHM(rec)).trim(),
       rec.count != null ? rec.count + " 条" : "",
       rec.range || "",
       rec.promptLabel || "",
@@ -1230,7 +1358,7 @@
   }
 
   function resultLead(rec) {
-    var body = String(rec.body || "");
+    var body = recHtml(rec);
     var key = rec.id + ":" + body.length;
     if (leadCache[key] != null) return leadCache[key];
     var box = document.createElement("div");
@@ -1262,7 +1390,7 @@
     }
     var body = "";
     if (open) {
-      body = streaming ? esc(x.stream) : (rec ? (rec.body || "") : (x.empty || ""));
+      body = streaming ? esc(x.stream) : (rec ? recHtml(rec) : (x.empty || ""));
       body = '<div class="rc-body res-body">' + body + "</div>";
     }
     // 按钮和展开收起：默认在标题行右侧；actsBelow 时单独放一行，标题能用满整行宽度
@@ -1284,13 +1412,20 @@
       body + "</div>";
   }
 
-  /* 按日期分组的记录列表（历史、汇总中心共用）。 */
-  function resultList(list, area) {
-    var html = "", last = "";
+  /* 按日期分组的记录列表（历史、汇总中心共用）。box 是分页状态，还有下一页时末尾放「加载更多」。 */
+  function resultList(list, area, box) {
+    var html = "", last = null;
     list.forEach(function (r) {
-      if (r.date !== last) { html += '<div class="rc-group">' + esc(r.date) + "</div>"; last = r.date; }
+      var k = recDayKey(r);
+      if (k !== last) { html += '<div class="rc-group">' + esc(recDay(r)) + "</div>"; last = k; }
       html += resultCard(r, area);
     });
+    if (box && hasNextPage(box)) {
+      html += '<button type="button" class="rc-more" data-more' + (box.loading ? " disabled" : "") + ">" +
+        (box.loading ? "加载中…" : "加载更多（已显示 " + list.length + " / " + box.total + "）") + "</button>";
+    } else if (box && box.error) {
+      html += '<div class="load-hint">加载失败 <button type="button" data-reload style="text-decoration:underline">重试</button></div>';
+    }
     return html;
   }
 
@@ -1301,6 +1436,7 @@
       title: function () { return "最近一次结果"; },
       isOpen: function () { return !st.collapsed; },
       toggle: function () { setCollapsed(!st.collapsed); },
+      reload: function () { if (st.current) loadLatest(st.current); },
     },
     hist: {
       el: "histBody", canDelete: true, actsBelow: true,   // 侧栏窄，按钮放下面，标题最多显示两行
@@ -1311,6 +1447,8 @@
       },
       isOpen: function (r) { return !!r && st.histOpen === r.id; },
       toggle: function (rid) { st.histOpen = st.histOpen === rid ? null : rid; renderHist(); },
+      more: function () { loadHist(false); },
+      reload: function () { loadHist(!st.hist.items.length); },
     },
     summary: {
       el: "summaryBody", canDelete: true, lead: true,   // 跨群列表：标题是群名，下面一行是第一句结论
@@ -1321,6 +1459,8 @@
       },
       isOpen: function (r) { return !!r && st.sumOpen === r.id; },
       toggle: function (rid) { st.sumOpen = st.sumOpen === rid ? null : rid; renderSummary(); },
+      more: function () { loadSummary(false); },
+      reload: function () { loadSummary(!st.sum.items.length); },
     },
   };
 
@@ -1341,6 +1481,8 @@
     var el = $(area.el);
     if (!el) return;
     el.addEventListener("click", function (e) {
+      if (e.target.closest("[data-more]")) { if (area.more) area.more(); return; }
+      if (e.target.closest("[data-reload]")) { if (area.reload) area.reload(); return; }
       var card = e.target.closest(".rc");
       if (!card || !el.contains(card)) return;
       var rid = card.dataset.rid;
@@ -1359,11 +1501,15 @@
 
   function renderResult(streamText) {
     if (!st.current) return;
-    var rec = streamText != null ? null : currentResult();
-    $("resArea").innerHTML = resultCard(rec, RESULT_AREAS.latest, {
-      stream: streamText,
-      empty: '<div class="empty"><div>这个群还没有总结</div><div style="font-size:var(--fs-sm)">勾选消息后点上方生成</div></div>',
-    });
+    var L = st.latest;
+    var mine = L.sid === st.current;
+    var rec = streamText != null || !mine ? null : L.rec;
+    var empty = (!mine || L.loading)
+      ? '<div class="empty"><div>加载中…</div></div>'
+      : L.error
+        ? '<div class="empty"><div>加载失败 <button type="button" data-reload style="text-decoration:underline">重试</button></div></div>'
+        : '<div class="empty"><div>这个群还没有总结</div><div style="font-size:var(--fs-sm)">勾选消息后点上方生成</div></div>';
+    $("resArea").innerHTML = resultCard(rec, RESULT_AREAS.latest, { stream: streamText, empty: empty });
   }
 
   function setCollapsed(v) {
@@ -1382,7 +1528,7 @@
     $("cfgPane").hidden = name !== "cfg";
     var tabsBox = document.querySelector(".ops-head .tabs");
     if (tabsBox) tabsBox.style.visibility = name === "cfg" ? "hidden" : "visible";
-    if (name === "hist") renderHist();
+    if (name === "hist") loadHist(true);
     if (name === "cfg") fillCfg();
   }
 
@@ -1470,7 +1616,7 @@
     $("settingsPage").hidden = v !== "settings";
     $("navSummary").classList.toggle("on", v === "summary");
     $("navSettings").classList.toggle("on", v === "settings");
-    if (v === "summary") renderSummary();
+    if (v === "summary") showSummaryTab();
     if (v === "settings") fillGlobalCfg();
     renderSessions();
   }
@@ -1486,6 +1632,7 @@
     st.hasMore = false;
     st.nextBefore = null;
     st.histOpen = null;
+    loadLatest(sid);
 
     $("chatTitle").textContent = session.name;
     $("chatSub").textContent = (session.type === "room" && session.members ? session.members + " 位成员 · " : "") + "只读";
@@ -1550,36 +1697,48 @@
 
   /* ================= 历史（就地展开） ================= */
   function renderHist() {
-    var list = st.results.filter(function (r) { return r.sid === st.current; });
-    if (!list.length) {
-      $("histBody").innerHTML = '<div class="load-hint" style="padding:34px 0;line-height:1.9">这个群还没有总结<br><span style="font-size:var(--fs-sm)">在「选择」里勾选消息后生成</span></div>';
-      return;
-    }
-    var html = resultList(list, RESULT_AREAS.hist);
-    $("histBody").innerHTML = html;
+    var h = st.hist;
+    if (h.sid !== st.current) return;
+    $("histBody").innerHTML = h.items.length
+      ? resultList(h.items, RESULT_AREAS.hist, h)
+      : listHint(h, '这个群还没有总结<br><span style="font-size:var(--fs-sm)">在「选择」里勾选消息后生成</span>', "34px");
   }
 
   /* ================= 汇总中心 ================= */
-  /* 汇总中心：卡片就地展开。卡片结构和交互见 resultCard / bindResultArea。 */
-  function renderSummary() {
-    if (st.ptab === "tasks") { renderTasks(); return; }
-    if (!st.results.length) {
-      $("summaryBody").innerHTML = '<div class="load-hint" style="padding:50px 0;line-height:1.9">还没有生成结果<br><span style="font-size:var(--fs-sm)">在右侧勾选消息后点击生成</span></div>';
+  /* 进入汇总中心 / 切换「全部结果」「定时任务」时调用：都从接口重新取。 */
+  function showSummaryTab() {
+    if (st.ptab === "tasks") {
+      renderTasks();
+      loadTasks().then(renderTasks, function (e) { toast("读取定时任务失败：" + e.message); });
       return;
     }
-    var html = '<div class="sum-toolbar"><input class="sum-search" id="sumQ" placeholder="搜索会话名或日期">' +
-      '<span class="sum-hint">共 ' + st.results.length + " 份 · " +
-      new Set(st.results.map(function (r) { return r.sid; })).size + " 个会话</span></div>" +
-      resultList(st.results, RESULT_AREAS.summary);
+    loadSummary(true);
+  }
+
+  /* 汇总中心：卡片就地展开。卡片结构和交互见 resultCard / bindResultArea。
+     总数来自分页接口的 total；搜索也走接口（按会话名）。 */
+  function renderSummary() {
+    if (st.view !== "summary") return;
+    if (st.ptab === "tasks") { renderTasks(); return; }
+    var s = st.sum;
+    // 重绘会替换搜索框：保留正在输入的内容和光标
+    var box = $("sumQ");
+    var focused = !!box && document.activeElement === box;
+    var typed = box ? box.value : s.q;
+    var caret = focused ? box.selectionStart : null;
+    var hint = s.loading && s.resetting ? "加载中…" : (s.q ? "搜到 " + s.total + " 份" : "共 " + s.total + " 份");
+    var html = '<div class="sum-toolbar"><input class="sum-search" id="sumQ" placeholder="搜索会话名" value="' + esc(typed) + '">' +
+      '<span class="sum-hint">' + hint + "</span></div>";
+    html += s.items.length
+      ? resultList(s.items, RESULT_AREAS.summary, s)
+      : listHint(s, s.q ? "没有匹配的结果"
+        : '还没有生成结果<br><span style="font-size:var(--fs-sm)">在右侧勾选消息后点击生成</span>', "50px");
     $("summaryBody").innerHTML = html;
-    var q = $("sumQ");
-    if (q) q.addEventListener("input", function () {
-      var v = this.value.trim().toLowerCase();
-      Array.prototype.forEach.call(document.querySelectorAll("#summaryBody .rc"), function (n) {
-        var r = st.results.find(function (x) { return x.id === n.dataset.rid; });
-        n.style.display = (!r || !v || (r.name + r.date + r.range).toLowerCase().indexOf(v) >= 0) ? "" : "none";
-      });
-    });
+    if (focused) {
+      var q = $("sumQ");
+      q.focus();
+      try { q.setSelectionRange(caret, caret); } catch (e) {}
+    }
   }
 
   function renderTasks() {
@@ -1645,8 +1804,15 @@
     $("cfgSchedOn").checked = !!eff.schedOn;
     $("cfgSchedTime").value = eff.schedTime || "23:30";
     $("cfgSchedRange").value = eff.schedRange || "当天 00:00 至今";
-    var last = (gcfgState.own && gcfgState.own.last) || "";
-    $("cfgSchedLast").textContent = last ? "上次运行：" + last : "上次运行：暂无记录";
+    // 上次运行记在定时任务上（后端调度器写），不在群配置里，每次打开面板现取
+    $("cfgSchedLast").textContent = "上次运行：…";
+    var sidNow = st.current;
+    loadTasks().then(function (list) {
+      if (st.current !== sidNow) return;
+      $("cfgSchedLast").textContent = lastRunText(list.find(function (t) { return t.id === "task_" + sidNow; }));
+    }, function () {
+      $("cfgSchedLast").textContent = "上次运行：读取失败";
+    });
     cfgFillSelects(eff);
   }
 
@@ -3064,64 +3230,33 @@
     var labels = (pitem && pitem.sections) || {};
     var s = sessionById(st.current);
     var r = st.range[st.current];
-    // 记实际调用的模型（接口返回值）。原来读的 #cfModel 控件早已不存在，永远是「未配置」
-    var model = usedModel || "未知模型";
+    var ts = Date.now();
     var rec = {
-      id: "r" + Date.now(),
+      id: "r" + ts,
+      ts: ts,              // 时间以 ts 为准；date / hm 由后端按 ts 统一写
       sid: st.current,
       name: s ? s.name : "—",
       type: s ? s.type : "c2c",
-      date: fmtMD(Date.now()),
-      hm: new Date().toTimeString().slice(0, 5),
       count: built.items.length,
-      model: model,
+      // 记实际调用的模型（接口返回值）
+      model: usedModel || "未知模型",
       range: r ? rangeLabel(r) : "手动选择",
       task: "",
       promptId: pitem ? pitem.id : "",
       promptLabel: pitem ? promptName(pitem.label) : "",
       labels: labels,
-      body: normBody(plain, labels)
+      body: plain          // 存模型原文，显示时再渲染（和定时任务一致）
     };
-    st.results.unshift(rec);
-    st.currentResult[st.current] = rec.id;
+    // 刚生成的直接显示（打字机刚播完，不用等接口）；存好后历史按接口重拉
+    st.latest = { sid: st.current, rec: Object.assign({}, rec), loading: false, error: false };
     renderResult();
-    renderSessions();
-    // 存到服务端，刷新不丢。失败不影响页面（内存里已经有了）
-    if (snapshot) {
-      fetch("/api/results", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(rec)
-      }).catch(function () { /* 存不上就算了，不打断用户 */ });
-    }
+    saveResult(rec).then(function () {
+      if (st.tab === "hist") loadHist(true);
+    }, function (e) {
+      toast("总结已生成，但保存失败：" + e.message);
+    });
     var dsum = built.dropped.sys + built.dropped.noise + built.dropped.words + built.dropped.non;
     toast("已生成并归档 · " + built.items.length + " 条参与" + (dsum ? " · 过滤 " + dsum + " 条" : ""));
-  }
-
-  /* 启动时把服务端的结果和任务拉回来 */
-  async function loadPersisted() {
-    if (!snapshot) return;
-    try {
-      var rr = await fetch("/api/results", { cache: "no-store" });
-      if (rr.ok) {
-        var rd = await rr.json();
-        if (rd && Array.isArray(rd.items)) {
-          /* 定时任务在后端生成，body 存的是模型原文（JSON / Markdown），
-             界面直接 innerHTML 会露出原始 JSON，这里按记录里的标题渲染一次 */
-          rd.items.forEach(function (r) {
-            if (r && r.body && !/^\s*</.test(r.body)) r.body = normBody(r.body, r.labels);
-          });
-          st.results = rd.items;
-        }
-      }
-    } catch (e) { /* 接口不可用就用空列表 */ }
-    try {
-      var tr = await fetch("/api/tasks", { cache: "no-store" });
-      if (tr.ok) {
-        var td = await tr.json();
-        if (td && Array.isArray(td.items)) st.tasks = td.items;
-      }
-    } catch (e) { /* 同上 */ }
   }
 
   /* ================= 事件绑定 ================= */
@@ -3302,13 +3437,26 @@
       if (!t) return;
       st.ptab = t.dataset.ptab;
       Array.prototype.forEach.call(document.querySelectorAll(".ptab"), function (x) { x.classList.toggle("on", x.dataset.ptab === st.ptab); });
-      renderSummary();
+      showSummaryTab();
     });
 
     $("summaryBody").addEventListener("click", function (e) {
       // 总结记录的点击由 bindResultArea 处理，这里只管定时任务页
       if (e.target.closest("[data-run]")) { toast("定时任务需后端常驻调度"); return; }
       if (e.target.closest("#newTask")) { toast("新建任务待接后端"); return; }
+    });
+
+    // 搜索走接口：停止输入 300ms 后再请求
+    $("summaryBody").addEventListener("input", function (e) {
+      if (e.target.id !== "sumQ") return;
+      var v = e.target.value;
+      clearTimeout(st.sumQTimer);
+      st.sumQTimer = setTimeout(function () {
+        if (v.trim() === st.sum.q) return;
+        st.sum.q = v.trim();
+        st.sumOpen = null;
+        loadSummary(true);
+      }, 300);
     });
 
     $("summaryBody").addEventListener("change", function (e) {
@@ -4024,8 +4172,8 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
 
   function buildSummaryHtml(rec) {
     var name = rec.name || "聊天总结";
-    var date = rec.date || "";
-    var hm = rec.hm || "";
+    var date = recTs(rec) ? dayKey(recTs(rec)) : (rec.date || "");
+    var hm = recHM(rec);
     var when = (date + " " + hm).trim();
     var secs = exportSections(rec.body, rec.labels);
     var intro = secs.length && !secs[0].title ? secs.shift() : null;
@@ -4086,13 +4234,14 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
 
   /* 按记录 id 导出，三处共用。 */
   function exportSummary(rid) {
-    var rec = st.results.find(function (r) { return r.id === rid; });
+    var rec = findLoaded(rid);
     if (!rec) { toast("找不到这条总结"); return; }
     if (!rec.body) { toast("这份总结是空的"); return; }
 
     var html = buildSummaryHtml(rec);
-    var stamp = (rec.date || "").replace(/[^\d]/g, "") + "_" +
-                (rec.hm || "").replace(/[^\d]/g, "");
+    var t = recTs(rec);
+    var stamp = t ? dayKey(t).replace(/-/g, "") + "_" + recHM(rec).replace(":", "")
+      : (rec.date || "").replace(/[^\d]/g, "") + "_" + (rec.hm || "").replace(/[^\d]/g, "");
     var fname = safeFileName(rec.name + "_" + stamp) + ".html";
 
     var blob = new Blob([html], { type: "text/html;charset=utf-8" });
@@ -4157,6 +4306,23 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
   }
 
   /* ================= 定时任务（本群配置 → 任务列表） ================= */
+  /* 任务列表每次用到都从接口取。后端调度器跑完会写 last / lastOk / lastNote，
+     前端拿旧副本整表 POST 回去，会把这些运行记录覆盖掉。 */
+  async function loadTasks() {
+    if (!snapshot) return st.tasks;
+    var resp = await fetch("/api/tasks", { cache: "no-store" });
+    if (!resp.ok) throw new Error("HTTP " + resp.status);
+    var d = await resp.json();
+    st.tasks = (d && Array.isArray(d.items)) ? d.items : [];
+    return st.tasks;
+  }
+
+  function lastRunText(task) {
+    if (!task || !task.last) return "上次运行：暂无记录";
+    return "上次运行：" + task.last +
+      (task.lastOk === false ? "（失败" + (task.lastNote ? "：" + task.lastNote : "") + "）" : "");
+  }
+
   function pushTasks() {
     // 任务存到服务端，由后端调度：页面关掉也会执行
     if (!snapshot) return;
@@ -4172,10 +4338,16 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
     });
   }
 
-  function syncTaskFromCfg(sid) {
+  async function syncTaskFromCfg(sid) {
     var cfg = cfgOf(sid);
     var s = sessionById(sid);
     if (!s) return;
+    try {
+      await loadTasks();      // 先取最新列表再改，否则会用旧副本覆盖后端
+    } catch (e) {
+      toast("任务保存失败：读取任务列表失败（" + e.message + "）");
+      return;
+    }
     var id = "task_" + sid;
     var idx = st.tasks.findIndex(function (t) { return t.id === id; });
     if (!cfg.schedOn) {
@@ -4183,13 +4355,17 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
       pushTasks();
       return;
     }
+    var old = idx >= 0 ? st.tasks[idx] : {};
     var task = {
       id: id,
       name: s.name + " 每日整理",
       time: cfg.schedTime,
       range: cfg.schedRange,
       on: true,
-      last: cfg.last || "",
+      // 运行记录由后端调度器维护，原样保留（原来写成 cfg.last，群配置里没有这个字段，每次保存都被清空）
+      last: old.last || "",
+      lastOk: old.lastOk,
+      lastNote: old.lastNote || "",
       names: [s.name],
       sids: [sid],
       // 不再把提示词正文塞进任务：后端按「群配置 → 全局」取 promptId 对应的正文，
@@ -4333,18 +4509,14 @@ body{background:var(--page);color:var(--ink);font:15.5px/1.8 -apple-system,Blink
       // 重建全局配置：此时才拿到后端的默认值
       st.gcfg = null;
     }).catch(function () {}).then(function () {
-      return loadPersisted();
-    }).then(function () {
-      return loadGlobalCfg();
-    }).then(function () {
-      mmLoad();
-      return loadSessions();
-    }).catch(function () {
-      return loadGlobalCfg();
+      // 全局配置失败重试一次；无论成败都继续加载会话。
+      // 原来写成 then(加载会话).catch(重试).then(加载会话)，成功路径也会走到第二个 then，
+      // 每次打开页面会话、消息、模型列表都加载两遍。
+      return loadGlobalCfg().catch(function () { return loadGlobalCfg(); }).catch(function () {});
     }).then(function () {
       mmLoad();
       return loadSessions();
-    }).then(function () {
+    }).catch(function () {}).then(function () {
       startPolling();
     });
   }

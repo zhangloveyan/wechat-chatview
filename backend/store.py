@@ -49,14 +49,26 @@ def _write(path: Path, data) -> None:
 
 
 # ---------------------------------------------------------------- 汇总结果
-def list_results(limit: int = 0, sid: str = "") -> list[dict]:
+def list_results(sid: str = "", q: str = "", page: int = 1, size: int = 20) -> dict:
+    """分页取汇总结果，按 ts 倒序。返回 {items, total, page, size}。
+
+    前端用 page * size < total 判断有没有下一页。
+    翻页期间插入新记录会让下一页重复出现一条，前端按 id 去重即可，不会漏。
+    """
     got = _read(RESULTS_PATH, [])
     if not isinstance(got, list):
         got = []
+    got = [r for r in got if isinstance(r, dict)]
     if sid:
-        got = [r for r in got if isinstance(r, dict) and r.get("sid") == sid]
+        got = [r for r in got if r.get("sid") == sid]
+    q = (q or "").strip().lower()
+    if q:
+        got = [r for r in got if q in str(r.get("name") or "").lower()]
     got.sort(key=lambda r: r.get("ts", 0), reverse=True)
-    return got[:limit] if limit > 0 else got
+    page = max(1, page)
+    size = max(1, size)
+    start = (page - 1) * size
+    return {"items": got[start:start + size], "total": len(got), "page": page, "size": size}
 
 
 def add_result(rec: dict) -> dict:
@@ -67,6 +79,10 @@ def add_result(rec: dict) -> dict:
         rec = dict(rec)
         rec.setdefault("ts", int(time.time() * 1000))
         rec.setdefault("id", f"r{rec['ts']}")
+        # 日期统一由 ts 推出（前端显示也按 ts 算），这里只为了直接看 JSON 时好读
+        when = datetime.fromtimestamp(rec["ts"] / 1000)
+        rec["date"] = when.strftime("%Y-%m-%d")
+        rec["hm"] = when.strftime("%H:%M")
         got.insert(0, rec)
         _write(RESULTS_PATH, got[:2000])       # 只保留最近 2000 份，防无限膨胀
         return rec

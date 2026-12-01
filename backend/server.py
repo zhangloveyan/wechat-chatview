@@ -1673,7 +1673,6 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
             "id": f"r{int(time.time() * 1000)}",
             "sid": sid, "name": name,
             "type": viewer.sessions.get(sid, {}).get("type", "c2c"),
-            "date": time.strftime("%Y-%m-%d"), "hm": time.strftime("%H:%M"),
             "count": len(items), "model": got["model"],
             "range": task.get("range") or "今日",
             "task": task.get("name") or "定时任务",
@@ -2112,8 +2111,12 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
 
     # ---------- 汇总结果 / 定时任务（存 JSON，刷新不丢） ----------
     @app.get("/api/results")
-    def results_get(limit: int = Query(default=0, ge=0, le=2000), sid: str = Query(default="")):
-        return JSONResponse({"items": store.list_results(limit, sid)}, headers=PRIVATE_HEADERS)
+    def results_get(sid: str = Query(default="", max_length=256),
+                    q: str = Query(default="", max_length=100),
+                    page: int = Query(default=1, ge=1),
+                    size: int = Query(default=20, ge=1, le=100)):
+        """分页：{items, total, page, size}。sid 限定某个会话，q 按会话名搜索。"""
+        return JSONResponse(store.list_results(sid, q, page, size), headers=PRIVATE_HEADERS)
 
     @app.post("/api/results")
     def results_add(payload: dict):
