@@ -11,7 +11,7 @@
 这是「上次看到哪儿」的断点，不是历史归档。留多条用户分不清哪份作数，
 「重新生成」也就失去了意义。要追溯历史，那是另一个功能。
 
-## 数据结构（config/ref_history.json）
+## 数据结构（runtime/data/ref_history.json）
 
     {
       "50554811889@chatroom": {
@@ -36,7 +36,10 @@ import time
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
-CONFIG_PATH = HERE.parent / "config" / "ref_history.json"
+# 生成结果与界面状态是「数据」，和 results.json / collapsed.json 一起放 runtime/data。
+# config/ 只放用户设的规则（密钥、模型、群配置、定时任务），参考记录不属于那里。
+DATA_DIR = HERE.parent / "runtime" / "data"
+DATA_PATH = DATA_DIR / "ref_history.json"
 
 MAX_SESSIONS = 50          # 只留最近 50 个会话，不然 800 多个群会一直涨
 KEEP_MS = 7 * 24 * 3600 * 1000   # 超过 7 天的直接淘汰：判断早就没意义了
@@ -50,17 +53,17 @@ _lock = threading.Lock()
 def load_all() -> dict:
     """读全量。文件坏了当空 —— 参考记录丢了不该让页面打不开。"""
     try:
-        raw = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        raw = json.loads(DATA_PATH.read_text(encoding="utf-8"))
     except (OSError, ValueError):
         return {}
     return raw if isinstance(raw, dict) else {}
 
 
 def _write(data: dict) -> None:
-    CONFIG_PATH.parent.mkdir(parents=True, exist_ok=True)
-    tmp = CONFIG_PATH.with_suffix(".json.tmp")
+    DATA_PATH.parent.mkdir(parents=True, exist_ok=True)
+    tmp = DATA_PATH.with_suffix(".json.tmp")
     tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2), encoding="utf-8")
-    os.replace(tmp, CONFIG_PATH)
+    os.replace(tmp, DATA_PATH)
 
 
 def _s(v, n=TEXT_LEN) -> str:

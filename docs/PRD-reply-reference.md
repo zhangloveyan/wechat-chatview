@@ -198,7 +198,7 @@ chatview 能读、能搜、能总结，但用户真正的卡点是"回话"：看
 
 ### 5.7 切回来还在（v3.4）
 
-一份结果落在后端 `config/ref_history.json`，一个会话一条。切走再切回来、关掉浏览器再打开，都还在。
+一份结果落在后端 `runtime/data/ref_history.json`，一个会话一条。切走再切回来、关掉浏览器再打开，都还在。
 
 - 存：`ts / ctx / dir / sel / total / verdict / need / mood / subtext / to / cands`
 - 读：进入会话时 `GET /api/ref-state?sid=`，有就直接填进框里，不再从空态开始
@@ -439,9 +439,13 @@ POST /api/session-tags {session, tags:[...]} → 写进 group_config.json 的 ta
 | 要求 | 做法 |
 |---|---|
 | 切回来就没了 | 新增 `backend/refstore.py` + `/api/ref-state` 读写；一个会话一条，进会话时拉回来。前端 `st.ref` 仍是内存态，但只当"当前这一屏"的缓存，权威数据在盘上 |
-| 要落后台本地 | `config/ref_history.json`，跟 `group_config.json` 同级；原子写（临时文件 + `os.replace`）+ 线程锁，两个窗口同时点也写不坏 |
+| 要落后台本地 | `runtime/data/ref_history.json`，和 `results.json` / `collapsed.json` 并排（生成结果与界面状态都属于「数据」，`config/` 只放用户设的规则）；原子写（临时文件 + `os.replace`）+ 线程锁，两个窗口同时点也写不坏 |
 | 候选倒序 | 渲染时 `arr.map(i).reverse()`，序号仍是生成顺序（① 最早），只是最新的排最上面 |
 | 换一个要滚下去才能点 | 布局改成 回复卡 → 操作区 → 候选列表。操作区永远在记录区上方，候选再多也不用滚 |
 | 提示过期 | 两个信号：超过 6 小时 / 会话总条数比生成时多。只在顶部一条琥珀色提示，**不自动删** |
 
 **为什么前端不再存权威数据**：`st.ref` 一换会话就 `refReset`，这是它作为"当前屏"的职责，不该改。让它去查后端，比让前端自己攒历史简单，也不会出现"两个窗口各记一份、谁对谁错"。
+
+**位置调整（评审）**：最初按「用户数据」放进了 `config/ref_history.json`。评审指出 `config/` 只放用户设的规则，参考记录是「生成结果 + 界面状态」，和 `results.json` / `collapsed.json` 同类 —— 已挪到 `runtime/data/ref_history.json`，与它们并排。顺带消除了「未忽略文件里带真实群 ID」的隐患（`runtime/` 本来就在 `.gitignore` 里）。
+
+将来每个群的 memory 也走这个位置：`runtime/data/memory/<sid>.json`。
