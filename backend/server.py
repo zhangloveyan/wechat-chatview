@@ -1818,8 +1818,12 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         saved = groupcfg.load_all()
         for it in items:
             own = saved.get(it.get("id"))
-            if isinstance(own, dict) and own.get("tag"):
-                it["tag"] = own["tag"]
+            if isinstance(own, dict):
+                tags = groupcfg.clean_tags(own.get("tags"))
+                if not tags and isinstance(own.get("tag"), str) and own["tag"].strip():
+                    tags = [own["tag"].strip()]
+                if tags:
+                    it["tags"] = tags
         return JSONResponse({"self": {"username": viewer.account, "name": viewer.self_name,
                                       "avatar": viewer.account in viewer.avatar_users},
                              "sessions": items,
@@ -1975,23 +1979,29 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         return JSONResponse({"items": tags.remove((payload or {}).get("name", ""))},
                             headers=PRIVATE_HEADERS)
 
-    @app.post("/api/session-tag")
-    def session_tag(payload: dict):
-        """给某个会话打标签。写进 group_config.json 的 tag 字段。"""
+    @app.post("/api/session-tags")
+    def session_tags(payload: dict):
+        """给某个会话打标签，可多个。写进 group_config.json 的 tags 字段。
+
+        标签是用户对这个会话的定性描述（客户 / 价格敏感 / 老客户），
+        存服务端文件，刷新、重启、换浏览器都还在。
+        """
         sid = (payload or {}).get("session")
         if not isinstance(sid, str) or not sid:
             raise HTTPException(400, "缺少 session")
-        tag = (payload or {}).get("tag")
-        tag = tag.strip() if isinstance(tag, str) else ""
+        tags = groupcfg.clean_tags((payload or {}).get("tags"))
         try:
-            groupcfg.save(sid, {"tag": tag})
+            groupcfg.save(sid, {"tags": tags})
         except OSError as exc:
             raise HTTPException(500, f"写入失败：{exc}") from None
-        return JSONResponse({"session": sid, "tag": tag}, headers=PRIVATE_HEADERS)
+        return JSONResponse({"session": sid, "tags": tags}, headers=PRIVATE_HEADERS)
 
     @app.post("/api/reply-ref")
     def reply_ref(payload: dict):
         """判断局面 + 给一条回复。
+
+        part = "all"   完整一遍：局面判断 + 拆解 + 回复
+        part = "reply" 只重写回复，判断和拆解由前端回传（换一个 / 换方向走这条）
 
         上下文在后端取：前端只加载了可视范围（30 条），拿它拼 50 条会静默
         少一半，而"情绪走势"恰恰需要跨天的那几条才能看出来。
@@ -2000,6 +2010,7 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         sid = p.get("session")
         if not isinstance(sid, str) or not sid:
             raise HTTPException(400, "缺少 session")
+        part = "reply" if p.get("part") == "reply" else "all"
         try:
             ctx = int(p.get("ctx") or 50)
         except (TypeError, ValueError):
@@ -2023,9 +2034,17 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         eff = groupcfg.effective(sid, g,
                                  g.get("promptId") or prompts_store.list_all(ai.BUILTIN_PROMPTS).get("selected", ""),
                                  g.get("modelId") or models.load_all().get("selected", ""))
-        tag = (p.get("tag") if isinstance(p.get("tag"), str) else "") or eff.get("tag") or ""
+        # 请求里带的标签优先（前端刚从群配置读出来），没有就用生效配置里的
+        tags = groupcfg.clean_tags(p.get("tags")) or (eff.get("tags") or [])
         name = viewer.sessions.get(sid, {}).get("name") or sid
-        prompt = replyref.build_prompt(name, items, tag, dir_key, seed)
+
+        if part == "reply":
+            analysis = p.get("analysis") if isinstance(p.get("analysis"), dict) else {}
+            if not (analysis.get("need") or analysis.get("verdict")):
+                raise HTTPException(400, "缺少 analysis：只重写回复时需要把已给出的判断带回来")
+            prompt = replyref.build_reply_prompt(name, items, tags, dir_key, seed, analysis)
+        else:
+            prompt = replyref.build_prompt(name, items, tags, dir_key, seed)
 
         try:
             out = ai.call_model(prompt, cfg=model_cfg(eff.get("modelId") or ""),
@@ -2036,26 +2055,25 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
                                 status_code=exc.status, headers=PRIVATE_HEADERS)
 
         try:
-            data = replyref.parse(out["text"])
+            data = replyref.parse_reply(out["text"]) if part == "reply" else replyref.parse(out["text"])
         except ValueError as exc:
             log.warn(f"[ref] 解析失败：{exc}")
             return JSONResponse({"error": "bad_json", "message": str(exc)},
                                 status_code=502, headers=PRIVATE_HEADERS)
 
-        target = replyref.target_of(items) or {}
-        data.update({
-            "to": {
-                "name": ((target.get("sender") or {}).get("name") or ""),
-                "time": replyref._when(target.get("seq")),
-                "group": viewer.sessions.get(sid, {}).get("type") == "room",
-            },
-            "tag": tag,
-            "ctx": len(items),
-            "total": got.get("total", 0),
-            "model": out["model"],
-            "ms": out["ms"],
-        })
-        log(f"[ref] {name} dir={dir_key} seed={seed} {out['model']} {out['ms']}ms "
+        data.update({"tags": tags, "model": out["model"], "ms": out["ms"]})
+        if part == "all":
+            target = replyref.target_of(items) or {}
+            data.update({
+                "to": {
+                    "name": ((target.get("sender") or {}).get("name") or ""),
+                    "time": replyref._when(target.get("seq")),
+                    "group": viewer.sessions.get(sid, {}).get("type") == "room",
+                },
+                "ctx": len(items),
+                "total": got.get("total", 0),
+            })
+        log(f"[ref] {name} part={part} dir={dir_key} seed={seed} {out['model']} {out['ms']}ms "
             f"in={out['usage'].get('prompt_tokens', '?')} out={out['usage'].get('completion_tokens', '?')}")
         return JSONResponse(data, headers=PRIVATE_HEADERS)
 

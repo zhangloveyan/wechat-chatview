@@ -23,7 +23,7 @@
         "wordList": ["限时", "扫码"],
         "promptId": "filter",     # 提示词：存 id，不存正文
         "modelId": "m_1",         # 模型：存 id
-        "tag": "客户",            # 标签：用户对这个群的定义，回复参考按它定语气
+        "tags": ["客户", "价格敏感"],  # 标签：用户对这个群的定性，可多个，回复参考按它定语气
         "schedOn": false,         # 定时开关：每群独立，不参与固化
         "schedTime": "23:30",
         "schedRange": "当天 00:00 至今"
@@ -42,7 +42,26 @@ CONFIG_PATH = HERE.parent / "config" / "group_config.json"
 # 固化时一起存的过滤条件字段
 FILTER_KEYS = ("sys", "noise", "words", "non", "wordList")
 # 所有可能出现在群配置里的键（用于校验）
-ALL_KEYS = FILTER_KEYS + ("promptId", "modelId", "tag", "schedOn", "schedTime", "schedRange")
+ALL_KEYS = FILTER_KEYS + ("promptId", "modelId", "tags", "schedOn", "schedTime", "schedRange")
+
+MAX_TAGS = 8
+TAG_LEN = 12
+
+
+def clean_tags(value) -> list[str]:
+    """标签统一成去重后的字符串数组。一个标签最多 12 字、最多 8 个。"""
+    if isinstance(value, str):
+        value = [value]
+    if not isinstance(value, list):
+        return []
+    out = []
+    for x in value:
+        v = " ".join(str(x or "").split())[:TAG_LEN]
+        if v and v not in out:
+            out.append(v)
+        if len(out) >= MAX_TAGS:
+            break
+    return out
 
 
 def load_all() -> dict:
@@ -79,7 +98,11 @@ def save(sid: str, patch: dict) -> dict:
         if k not in patch:
             continue
         v = patch[k]
-        if k == "wordList":
+        if k == "tags":
+            cur[k] = clean_tags(v)
+            # 「tag」是 v3 的单值字段，写了数组就把它清掉，免得两份数据打架
+            cur.pop("tag", None)
+        elif k == "wordList":
             # 词库统一成字符串数组，前端可能传空格分隔的串
             if isinstance(v, str):
                 v = v.split()
@@ -122,7 +145,7 @@ def effective(sid: str, global_cfg: dict, default_prompt_id: str = "",
         "promptId": default_prompt_id,
         "modelId": default_model_id,
         # 标签没有全局默认值：没打就是没打，回复参考按中性语气处理
-        "tag": "",
+        "tags": [],
         "schedOn": False,
         "schedTime": g.get("schedTime", "23:30"),
         "schedRange": g.get("schedRange", "当天 00:00 至今"),
@@ -137,4 +160,10 @@ def effective(sid: str, global_cfg: dict, default_prompt_id: str = "",
     # 词库若群里为空数组，说明用户清空了，也算本群设置（不回落全局）
     if "wordList" in own and isinstance(own["wordList"], list):
         out["wordList"] = own["wordList"]
+    # 兼容 v3 的单值 tag：没有 tags 就把它当成一个标签，旧配置不用手动改
+    if not out.get("tags"):
+        legacy = own.get("tag")
+        if isinstance(legacy, str) and legacy.strip():
+            out["tags"] = [legacy.strip()]
+    out["tags"] = clean_tags(out.get("tags"))
     return out

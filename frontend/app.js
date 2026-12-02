@@ -34,9 +34,9 @@
     nextBefore: null,
     view: "chat",
     tab: "pick",
-    // 回复参考：一次只缓存一条，方向键切换时命中就直接换，不重新请求
-    ref: { sid: null, tag: "", data: null, dir: "base", seed: 0, ctx: 50,
-           cache: {}, loading: false, error: null, empty: false },
+    // 回复参考：结构常驻，生成过一次才发请求；replies 命中就直接换，不重新请求
+    ref: { sid: null, data: null, dir: "base", seed: 0, ctx: 50, replies: {},
+           loading: false, partLoading: false, fresh: false, error: null, empty: false },
     ptab: "all",
     detail: null,
     histOpen: null,
@@ -206,8 +206,8 @@
       lastTime: Number(s.lastTime) || 0,
       lastText: typeof s.lastText === "string" ? s.lastText : "",
       draft: typeof s.draft === "string" ? s.draft : "",
-      // 用户给这个会话下的定义（客户 / 亲人 / 自己起的词），决定回复参考的语气
-      tag: typeof s.tag === "string" ? s.tag : "",
+      // 用户给这个会话下的定性（客户 / 价格敏感 / 老客户），可多个，决定回复参考的语气
+      tags: Array.isArray(s.tags) ? s.tags.filter(function (t) { return typeof t === "string" && t; }).slice(0, 8) : [],
       hasAvatar: !!s.hasAvatar
     };
   }
@@ -482,8 +482,15 @@
         var un = s.unread || 0;
         var mark = un > 0 ? '<span class="badge-unread">' + (un > 99 ? "99+" : un) + "</span>" : "";
         var tag = (s.type === "room" && !/群$/.test(s.name)) ? '<span class="badge-tag">群</span>' : "";
-        // 用户自己打的标签：一眼能看出这是客户还是家里人，不用点进去确认
-        var utag = s.tag ? '<span class="badge-tag utag">' + esc(s.tag) + "</span>" : "";
+        // 用户自己打的标签：一眼看出这是客户还是家里人，不用点进去确认。
+        // 最多露两个，多的收成 +N，否则侧栏一行放不下
+        var utag = "";
+        if (s.tags && s.tags.length) {
+          utag = s.tags.slice(0, 2).map(function (t) {
+            return '<span class="badge-tag utag">' + esc(t) + "</span>";
+          }).join("");
+          if (s.tags.length > 2) utag += '<span class="badge-tag utag">+' + (s.tags.length - 2) + "</span>";
+        }
         var draft = s.draft ? " draft" : "";
         var preview = s.draft ? s.draft : (s.lastText || "");
         return '<div class="session' + on + pin + '" data-sid="' + esc(s.id) + '" role="option" aria-selected="' + (on ? "true" : "false") + '">' +
@@ -1482,9 +1489,9 @@
   }
 
   /* ================= 回复参考 =================
-     一次只给一条：进来先给通用回复，不满意再点下面的方向键重调。
-     四个方向常显 —— 强度由会话标签决定，不靠藏按钮。
-     上下文在后端取 50 条：前端只加载了可视范围 30 条，拿它算「情绪走势」会漏。 */
+     结构常驻：标题、字段名、回复卡的框先在，值的位置等生成后再填。
+     进 tab 不发请求 —— 用户点「生成」才花钱。
+     换一个 / 换方向只重写回复，上面的判断和拆解一动不动。 */
 
   var REF_DIRS = [
     { key: "short",  name: "短一点" },
@@ -1509,177 +1516,263 @@
     return resp.json();
   }
 
+  /* 标签只读：来源是会话自身（/api/sessions 下发）。
+     改标签只有一个入口——群配置，这里不再挂下拉和弹层。 */
+  function refTags() {
+    var s = sessionById(st.current);
+    return (s && Array.isArray(s.tags)) ? s.tags : [];
+  }
+
   function refReset(sid) {
     var R = st.ref;
     R.sid = sid;
     R.data = null;
-    R.cache = {};
+    R.replies = {};       // "方向:seed" -> {text, effect}，命中就不再请求
     R.dir = "base";
     R.seed = 0;
     R.error = null;
     R.empty = false;
     R.loading = false;
-    R.tag = "";
+    R.partLoading = false;
+    R.fresh = false;
   }
 
-  /* 拉一次结果。force=false 时命中缓存直接换，不发请求 ——
-     「切回上一个方向」要立刻出结果，不能每次都等模型。 */
+  function refKey() { return st.ref.dir + ":" + st.ref.seed; }
+
+  /* part="all"   完整生成：判断 + 拆解 + 回复
+     part="reply" 只重写回复：把已有的判断当既定前提带回去 */
   async function loadRef(opts) {
     opts = opts || {};
+    var part = opts.part === "reply" ? "reply" : "all";
     var R = st.ref;
     if (!st.current) return;
     if (R.sid !== st.current) refReset(st.current);
-    var key = R.dir + ":" + R.seed;
-    if (!opts.force && R.cache[key]) {
-      R.data = R.cache[key];
-      R.empty = false;
-      R.loading = false;
-      R.error = null;
-      renderRef();
-      return;
+
+    if (part === "reply") {
+      if (R.loading || R.partLoading) return;
+      var hit = R.replies[refKey()];
+      if (hit) {                    // 这个方向之前出过，直接换回来，不重新请求
+        R.data.reply = hit;
+        R.fresh = true;
+        renderRef();
+        return;
+      }
+      R.partLoading = true;
+    } else {
+      if (R.loading) return;
+      R.dir = "base";               // 重新生成 = 从通用那条重来
+      R.seed = 0;
+      R.loading = true;
+      R.data = null;
+      R.replies = {};
     }
-    R.loading = true;
     R.error = null;
+    R.empty = false;
     renderRef();
+
+    var body = { session: st.current, ctx: R.ctx || 50, dir: R.dir, seed: R.seed,
+                 tags: refTags(), part: part };
+    if (part === "reply") {
+      body.analysis = { verdict: (R.data || {}).verdict || "", need: (R.data || {}).need || "" };
+    }
     try {
-      var d = await refFetch("/api/reply-ref", {
-        session: st.current, ctx: R.ctx || 50, dir: R.dir, seed: R.seed
-      });
+      var d = await refFetch("/api/reply-ref", body);
       if (R.sid !== st.current) return;
       if (d && d.empty) {
-        R.data = null; R.empty = true;
+        R.data = null;
+        R.empty = true;
+      } else if (part === "reply") {
+        R.data.reply = d.reply;
+        R.replies[refKey()] = d.reply;
+        R.fresh = true;
       } else {
-        R.data = d; R.empty = false;
-        R.cache[key] = d;
-        // 无条件覆盖：新会话没打标签时要显示「未标注」，不能留着上一个会话的标签
-        R.tag = typeof d.tag === "string" ? d.tag : "";
-        if (typeof d.ctx === "number") R.lastCtx = d.ctx;
+        R.data = d;
+        R.replies[refKey()] = d.reply;
+        R.fresh = true;
+        if (typeof d.ctx === "number") R.ctx = d.ctx;
       }
     } catch (e) {
       if (R.sid !== st.current) return;
       R.error = e.message || "生成失败";
     }
     R.loading = false;
+    R.partLoading = false;
     renderRef();
   }
 
-  /* 顶部一行：标签 · 最新时间 · 读了多少条 · 共多少条 */
-  function refTopHTML() {
-    var R = st.ref;
-    var d = R.data;
-    var tag = R.tag || "";
-    var ctx = R.ctx || 50;
-    var to = d && d.to ? d.to : null;
-    var bits = [];
-    if (to && to.time) bits.push("最新 <b>" + esc(to.time) + "</b>");
-    bits.push('读最近 <select class="ref-sel" id="refCtx">' +
-      [20, 50, 100].map(function (v) {
-        return '<option value="' + v + '"' + (v === ctx ? " selected" : "") + ">" + v + "</option>";
-      }).join("") + "</select> 条");
-    if (d && typeof d.total === "number") bits.push("共 " + d.total + " 条");
-    return '<button class="ref-tag' + (tag ? "" : " none") + '" id="refTag" type="button">' +
-        esc(tag || "未标注") + '<span class="caret">⌄</span></button>' +
-      '<span class="ref-meta">' + bits.join(" · ") + "</span>";
+  /* 最新一条消息的时间，顶部一行要显示。
+     只从已加载的消息里取（30 条够用），不为这个再发一次请求。 */
+  function refLatest() {
+    var list = st.msgs[st.current] || [];
+    for (var i = list.length - 1; i >= 0; i--) {
+      if (list[i] && list[i].seq) {
+        var d = new Date(list[i].seq);
+        var n = new Date();
+        var hm = pad(d.getHours()) + ":" + pad(d.getMinutes());
+        return d.toDateString() === n.toDateString()
+          ? hm : (d.getMonth() + 1) + "-" + pad(d.getDate()) + " " + hm;
+      }
+    }
+    return "";
   }
 
+  function refTopHTML() {
+    var R = st.ref;
+    var tags = refTags();
+    var chips = tags.length
+      ? tags.map(function (t) { return '<span class="ref-tag">' + esc(t) + "</span>"; }).join("")
+      : '<span class="ref-tag none">未打标签</span>';
+    var bits = [];
+    var t = refLatest();
+    if (t) bits.push("最新 <b>" + esc(t) + "</b>");
+    if (typeof st.total[st.current] === "number") bits.push("共 " + st.total[st.current] + " 条");
+    var sel = '<select class="ref-sel" id="refCtx">' + [20, 50, 100].map(function (v) {
+      return '<option value="' + v + '"' + ((R.ctx || 50) === v ? " selected" : "") + ">" + v + "</option>";
+    }).join("") + "</select>";
+    return '<span class="ref-tags">' + chips + "</span>" +
+      '<span class="ref-meta">' + bits.join(" · ") + "</span>" +
+      '<span class="ref-acts">读最近 ' + sel + " 条" +
+      (R.data ? '<button class="ref-regen" id="refRegen" type="button">重新生成</button>' : "") +
+      "</span>";
+  }
+
+  /* 具体事实留空的地方（[待填:明天上午]）高亮出来。
+     复制时占位符保留，提醒用户自己填 —— 编一个时间发出去比不回复更糟。 */
   function fillize(t) {
     return esc(t).replace(/\[待填[:：]\s*([^\]]+)\]/g, function (m, p) {
       return '<span class="fill">' + p + "</span>";
     });
   }
 
-  function refSkeleton() {
-    return '<div class="ref-sk">' +
-      '<i style="width:110px;height:9px"></i>' +
-      '<i style="width:100%"></i><i style="width:92%"></i><i style="width:58%"></i>' +
-      '<i style="width:86%;margin-top:12px"></i><i style="width:74%"></i>' +
-      '<i class="card"></i></div>';
-  }
+  function refSk(w) { return '<i class="ref-line" style="width:' + (w || "100%") + '"></i>'; }
+  function refWait(text) { return '<span class="ref-wait">' + esc(text) + "</span>"; }
 
   function refBodyHTML() {
     var R = st.ref;
-    if (!st.current) {
-      return '<div class="empty"><div>先选一个聊天</div><div style="font-size:var(--fs-2xs)">左栏点一个会话，这里直接给回复参考</div></div>';
-    }
-    if (R.loading) return refSkeleton();
-    if (R.error) {
-      return '<div class="empty"><div>生成失败</div>' +
-        '<div style="font-size:var(--fs-2xs);max-width:260px">' + esc(R.error) + "</div>" +
-        '<button class="btn" type="button" data-refretry>重试</button></div>';
-    }
-    if (R.empty) {
-      return '<div class="empty"><div>还没有对方发来的消息</div>' +
-        '<div style="font-size:var(--fs-2xs)">等对方开口，这里会直接给回复参考</div></div>';
-    }
     var d = R.data;
-    if (!d) {
-      return '<div class="empty"><div>点一下生成</div>' +
-        '<button class="btn primary" type="button" data-refgo>生成回复参考</button></div>';
+    var has = !!d;
+    var busy = R.loading && !has;      // 整块还没有，正在生成
+    var rbusy = R.partLoading && has;  // 只有回复在重写
+    /* 刚到的这一批淡入；换一个时只让回复卡淡入，上面的判断不动 */
+    function fx(ms) {
+      return R.fresh ? ' class="fade" style="animation-delay:' + ms + 'ms"' : "";
+    }
+    var idleHint = R.empty ? "—" : "待生成";
+
+    /* 局面判断 */
+    var verdict;
+    if (has) {
+      verdict = '<p class="verdict"' + fx(0) + ">" + fillize(d.verdict || "—") + "</p>";
+    } else if (busy) {
+      verdict = '<p class="verdict">' + refSk("100%") + refSk("91%") + refSk("52%") + "</p>";
+    } else if (R.error) {
+      verdict = '<p class="verdict"><span class="ref-err">' + esc(R.error) + "</span></p>";
+    } else if (R.empty) {
+      verdict = '<p class="verdict">' + refWait("这个会话还没有对方发来的消息，等他开口再来") + "</p>";
+    } else {
+      verdict = '<p class="verdict">' + refWait("点下面的「生成」，先读最近 " + (R.ctx || 50) + " 条再判断") + "</p>";
     }
 
-    var mood = (d.mood || []).map(function (m, i, arr) {
-      return '<i class="' + (i === arr.length - 1 ? "cur" : "") + '">' + esc(m.label) + "</i>" +
-        (i === arr.length - 1 ? "" : '<s>›</s>');
-    }).join("");
-    var sub = (d.subtext || []).length
-      ? '<ul class="sub-list">' + d.subtext.map(function (x) { return "<li>" + esc(x) + "</li>"; }).join("") + "</ul>"
-      : '<span class="dim">无明显潜台词</span>';
-    var to = d.to || {};
-    var toHTML = to.name
-      ? '<span class="ans-to">回 ' + (to.group ? "@" : "") + esc(to.name) + "</span>"
-      : "";
+    /* 三行拆解 */
+    var need = has ? esc(d.need || "—") : (busy ? refSk("76%") : refWait(idleHint));
+    var moodHTML = (has && (d.mood || []).length)
+      ? '<span class="mood">' + d.mood.map(function (m, i, a) {
+          return '<i class="' + (i === a.length - 1 ? "cur" : "") + '">' + esc(m.label) + "</i>" +
+            (i === a.length - 1 ? "" : "<s>›</s>");
+        }).join("") + "</span>"
+      : "—";
+    var mood = has ? moodHTML : (busy ? refSk("58%") : refWait(idleHint));
+    var subHTML = (has && (d.subtext || []).length)
+      ? '<ul class="sub-list">' + d.subtext.map(function (x) {
+          return "<li>" + esc(x) + "</li>";
+        }).join("") + "</ul>"
+      : (has ? '<span class="dim">无明显潜台词</span>' : "");
+    var sub = has ? subHTML : (busy ? refSk("70%") : refWait(idleHint));
 
-    return '<div class="an-title">局面判断</div>' +
-      '<p class="verdict">' + fillize(d.verdict || "") + "</p>" +
-      '<div class="an-title">拆解</div>' +
-      '<dl class="kv">' +
-        '<div><dt>对方诉求</dt><dd>' + esc(d.need || "—") + "</dd></div>" +
-        '<div><dt>情绪走势</dt><dd><span class="mood">' + (mood || "—") + "</span></dd></div>" +
-        '<div><dt>潜台词</dt><dd>' + sub + "</dd></div>" +
-      "</dl>" +
-      '<div class="answer">' +
-        '<div class="ans-head"><span class="ans-label">' + (REF_LABEL[R.dir] || "通用回复") + "</span>" + toHTML + "</div>" +
-        '<p class="ans-text">' + fillize((d.reply || {}).text || "") + "</p>" +
-        '<div class="ans-foot"><span class="eff">效果：' + esc((d.reply || {}).effect || "—") + "</span>" +
-          '<button class="ans-copy" type="button" data-refcopy>复制</button></div>' +
-      "</div>" +
-      '<div class="dirs">' +
-        '<button class="dir ghost" type="button" data-refagain>↻ 换一个</button>' +
+    /* 回复卡 */
+    var reply = (d && d.reply) || {};
+    var to = (d && d.to && d.to.name)
+      ? '<span class="ans-to">回 ' + (d.to.group ? "@" : "") + esc(d.to.name) + "</span>" : "";
+    var ansBody;
+    if (has && !rbusy) {
+      ansBody = '<p class="ans-text"' + fx(200) + ">" + fillize(reply.text || "—") + "</p>" +
+        '<div class="ans-foot"' + fx(240) + ">" +
+          '<span class="eff">效果：' + esc(reply.effect || "—") + "</span>" +
+          '<button class="ans-copy" type="button" data-refcopy>复制</button></div>';
+    } else if (rbusy) {
+      ansBody = '<p class="ans-text">' + refSk("100%") + refSk("84%") + "</p>" +
+        '<div class="ans-foot"><span class="eff">' + refSk("44%") + "</span>" +
+        '<button class="ans-copy" type="button" disabled>复制</button></div>';
+    } else if (busy) {
+      ansBody = '<p class="ans-text">' + refSk("100%") + refSk("88%") + "</p>" +
+        '<div class="ans-foot"><span class="eff">' + refSk("40%") + "</span>" +
+        '<button class="ans-copy" type="button" disabled>复制</button></div>';
+    } else {
+      ansBody = '<p class="ans-text">' + refWait(R.empty ? "—" : "待生成") + "</p>" +
+        '<div class="ans-foot"><span class="eff">效果：—</span>' +
+        '<button class="ans-copy" type="button" disabled>复制</button></div>';
+    }
+
+    /* 还没生成：给一个主按钮；生成过：换成方向键 */
+    var tail;
+    if (!has) {
+      tail = '<button class="ref-gen" type="button" data-refgen' + (busy ? " disabled" : "") + ">" +
+        (busy ? "生成中…" : (R.error ? "重试生成" : "生成回复参考")) + "</button>";
+    } else {
+      tail = '<div class="dirs">' +
+        '<button class="dir ghost" type="button" data-refagain' + (rbusy ? " disabled" : "") + ">↻ 换一个</button>" +
         '<span class="dir-sep"></span>' +
         // 指到别的方向之后还能退回最初那条，否则「通用」就成了回不去的地方
-        '<button class="dir' + (R.dir === "base" ? " on" : "") + '" type="button" data-refdir="base">通用</button>' +
+        '<button class="dir' + (R.dir === "base" ? " on" : "") + '" type="button" data-refdir="base"' + (rbusy ? " disabled" : "") + ">通用</button>" +
         REF_DIRS.map(function (x) {
-          return '<button class="dir' + (R.dir === x.key ? " on" : "") + '" type="button" data-refdir="' + x.key + '">' + x.name + "</button>";
+          return '<button class="dir' + (R.dir === x.key ? " on" : "") + '" type="button" data-refdir="' + x.key + '"' +
+            (rbusy ? " disabled" : "") + ">" + x.name + "</button>";
         }).join("") +
-      "</div>";
+        "</div>";
+    }
+
+    return '<div class="an-title">局面判断</div>' + verdict +
+      '<div class="an-title">拆解</div>' +
+      '<dl class="kv">' +
+        "<div><dt>对方诉求</dt><dd" + fx(80) + ">" + need + "</dd></div>" +
+        "<div><dt>情绪走势</dt><dd" + fx(130) + ">" + mood + "</dd></div>" +
+        "<div><dt>潜台词</dt><dd" + fx(180) + ">" + sub + "</dd></div>" +
+      "</dl>" +
+      '<div class="answer">' +
+        '<div class="ans-head"><span class="ans-label">' + (REF_LABEL[R.dir] || "通用回复") + "</span>" + to + "</div>" +
+        ansBody +
+      "</div>" + tail;
   }
 
   function renderRef() {
     var top = $("refTop"), body = $("refBody");
     if (!top || !body) return;
+    if (st.current && st.ref.sid !== st.current) refReset(st.current);
+    var keep = body.scrollTop;
     top.innerHTML = refTopHTML();
     body.innerHTML = refBodyHTML();
+    body.scrollTop = keep;
+    st.ref.fresh = false;    // 淡入只给刚到的这一批
 
     var sel = $("refCtx");
-    if (sel) {
-      sel.addEventListener("change", function () {
-        st.ref.ctx = Number(sel.value) || 50;
-        st.ref.cache = {};
-        st.ref.seed = 0;
-        loadRef({ force: true });
-      });
-    }
-    var tagBtn = $("refTag");
-    if (tagBtn) tagBtn.addEventListener("click", function () { openTagPop(tagBtn); });
+    if (sel) sel.addEventListener("change", function () {
+      st.ref.ctx = Number(sel.value) || 50;
+      // 参数变了，旧结果不成立：退回空态，等用户再点生成，不自动重跑
+      refReset(st.current);
+      renderRef();
+      toast("上下文改成 " + st.ref.ctx + " 条，点生成重新判断");
+    });
 
-    var go = body.querySelector("[data-refgo]");
-    if (go) go.addEventListener("click", function () { loadRef({ force: true }); });
-    var retry = body.querySelector("[data-refretry]");
-    if (retry) retry.addEventListener("click", function () { loadRef({ force: true }); });
+    var gen = body.querySelector("[data-refgen]");
+    if (gen) gen.addEventListener("click", function () { loadRef({ part: "all" }); });
+
+    var regen = $("refRegen");
+    if (regen) regen.addEventListener("click", function () { loadRef({ part: "all" }); });
 
     var copy = body.querySelector("[data-refcopy]");
     if (copy) copy.addEventListener("click", function () {
       var text = ((st.ref.data || {}).reply || {}).text || "";
+      if (!text) return;
       refCopy(text.replace(/\[待填[:：]\s*([^\]]+)\]/g, "[$1]"));
       var n = (text.match(/\[待填[:：][^\]]*\]/g) || []).length;
       toast(n ? "已复制 · 还有 " + n + " 处待填，别忘了改" : "已复制，去微信粘贴");
@@ -1687,18 +1780,20 @@
 
     var again = body.querySelector("[data-refagain]");
     if (again) again.addEventListener("click", function () {
+      if (st.ref.loading || st.ref.partLoading) return;
       // 固定两条循环：再点一次回到第一条，不无限请求也不无限烧 token
       st.ref.seed = st.ref.seed ? 0 : 1;
-      loadRef();
+      loadRef({ part: "reply" });
     });
 
     Array.prototype.forEach.call(body.querySelectorAll("[data-refdir]"), function (b) {
       b.addEventListener("click", function () {
+        if (st.ref.loading || st.ref.partLoading) return;
         var d = b.dataset.refdir;
         if (d === st.ref.dir) return;
         st.ref.dir = d;
         st.ref.seed = 0;
-        loadRef();
+        loadRef({ part: "reply" });
       });
     });
   }
@@ -1721,9 +1816,9 @@
     document.body.removeChild(ta);
   }
 
-  /* ================= 标签 =================
+  /* ================= 标签词库 =================
      候选词是用户自己攒的，不是固定六选一。
-     「客户 / 亲人」只是起步词汇，用户随时能加「物业 / 供应商 / 球友」。 */
+     会话挂了哪几个标签看 s.tags，改只走群配置。 */
 
   var tagCache = null;
 
@@ -1736,78 +1831,6 @@
       tagCache = tagCache || [];
     }
     return tagCache;
-  }
-
-  function closeTagPop() {
-    var p = document.getElementById("tagPop");
-    if (p) p.remove();
-  }
-
-  async function openTagPop(anchor) {
-    closeTagPop();
-    var items = await loadTags();
-    var R = st.ref;
-    var cur = R.tag || "";
-    var pop = document.createElement("div");
-    pop.className = "tag-pop";
-    pop.id = "tagPop";
-    pop.innerHTML =
-      '<div class="tp-head">这个会话算哪一类</div>' +
-      '<div class="tp-grid">' + items.map(function (t) {
-        return '<button type="button" class="tp-chip' + (t === cur ? " on" : "") + '" data-tag="' + esc(t) + '">' + esc(t) + "</button>";
-      }).join("") + "</div>" +
-      '<div class="tp-new"><input class="tp-input" id="tagNew" placeholder="加一个新标签，如 物业" maxlength="12">' +
-      '<button type="button" class="tp-add" id="tagAdd">添加</button></div>' +
-      '<div class="tp-foot">标签存在本群配置里，AI 按它判断关系和语气</div>';
-
-    document.body.appendChild(pop);
-    var r = anchor.getBoundingClientRect();
-    var pr = pop.getBoundingClientRect();
-    pop.style.left = Math.max(10, Math.min(r.left, window.innerWidth - pr.width - 10)) + "px";
-    pop.style.top = Math.min(r.bottom + 6, window.innerHeight - pr.height - 10) + "px";
-
-    async function pick(name) {
-      try {
-        await refFetch("/api/session-tag", { session: st.current, tag: name });
-      } catch (e) { toast("标签保存失败：" + e.message); return; }
-      R.tag = name;
-      R.cache = {};
-      R.seed = 0;
-      closeTagPop();
-      toast("标签 → " + name + "，重新生成");
-      loadRef({ force: true });
-      // 只更新本地那一条 + 重画列表：为换个标签重新拉一遍会话列表会把当前
-      // 会话整个重置（等于用户打了个标签却被踢回顶部），代价太大
-      var s = sessionById(st.current);
-      if (s) { s.tag = name; renderSessions(); }
-    }
-
-    Array.prototype.forEach.call(pop.querySelectorAll("[data-tag]"), function (b) {
-      b.addEventListener("click", function () { pick(b.dataset.tag); });
-    });
-    var input = pop.querySelector("#tagNew");
-    var addBtn = pop.querySelector("#tagAdd");
-    async function doAdd() {
-      var name = (input.value || "").trim();
-      if (!name) { input.focus(); return; }
-      try {
-        var d = await refFetch("/api/tags", { name: name });
-        tagCache = Array.isArray(d.items) ? d.items : tagCache;
-      } catch (e) { toast("添加失败：" + e.message); return; }
-      pick(name);
-    }
-    addBtn.addEventListener("click", doAdd);
-    input.addEventListener("keydown", function (e) {
-      if (e.key === "Enter") { e.preventDefault(); doAdd(); }
-    });
-    setTimeout(function () {
-      document.addEventListener("click", function onDoc(e) {
-        if (!e.target.closest("#tagPop") && !e.target.closest("#refTag")) {
-          closeTagPop();
-          document.removeEventListener("click", onDoc);
-        }
-      });
-    }, 0);
   }
 
   /* ================= 标签 / 视图 ================= */
@@ -1823,8 +1846,8 @@
     if (tabsBox) tabsBox.style.visibility = name === "cfg" ? "hidden" : "visible";
     if (name === "hist") loadHist(true);
     if (name === "cfg") fillCfg();
-    // 切到回复参考才请求模型：默认停在「选择」，不能一开会话就烧一次 token
-    if (name === "ref") loadRef();
+    // 切到回复参考只画骨架，不发请求 —— 用户点了「生成」才花钱
+    if (name === "ref") renderRef();
   }
 
   /* 设置页里高亮当前选中的主题按钮。 */
@@ -2082,24 +2105,31 @@
 
   /* 打开面板：拉生效值 + 填控件 */
 
-  /* 标签：点一下选中，再点一下取消。
-     候选词来自用户自己的标签库（可加），当前值即使已从库里删掉也照样显示。 */
-  var cfgTagCur = "";
+  /* 标签：多选。写的是「这个会话是什么」（客户 + 价格敏感 + 老客户），
+     不是单选的关系下拉，所以点一下加进去、再点一下拿掉。
+     候选词来自用户自己的标签库（可加），已选但不在库里的也照样显示。 */
+  var cfgTagsCur = [];
 
   async function renderCfgTags() {
     var box = $("cfgTags");
     if (!box) return;
     var items = await loadTags();
     var list = items.slice();
-    if (cfgTagCur && list.indexOf(cfgTagCur) < 0) list.unshift(cfgTagCur);
+    cfgTagsCur.forEach(function (t) { if (list.indexOf(t) < 0) list.unshift(t); });
     box.innerHTML = list.map(function (t) {
-      return '<button type="button" class="tg' + (t === cfgTagCur ? " on" : "") +
+      return '<button type="button" class="tg' + (cfgTagsCur.indexOf(t) >= 0 ? " on" : "") +
         '" data-cfgtag="' + esc(t) + '">' + esc(t) + "</button>";
     }).join("") + '<button type="button" class="tg tg-add" data-tagadd>＋ 新增</button>';
 
     Array.prototype.forEach.call(box.querySelectorAll("[data-cfgtag]"), function (b) {
       b.addEventListener("click", function () {
-        cfgTagCur = (b.dataset.cfgtag === cfgTagCur) ? "" : b.dataset.cfgtag;
+        var t = b.dataset.cfgtag;
+        var i = cfgTagsCur.indexOf(t);
+        if (i >= 0) cfgTagsCur.splice(i, 1);
+        else {
+          if (cfgTagsCur.length >= 8) { toast("最多 8 个标签"); return; }
+          cfgTagsCur.push(t);
+        }
         renderCfgTags();
       });
     });
@@ -2107,7 +2137,7 @@
     if (add) add.addEventListener("click", async function () {
       var name = await dlgPrompt({
         title: "新建标签",
-        body: "给这类人或群起个名字，比如「物业」「球友」。以后所有会话都能用它。",
+        body: "给这类人或群起个名字，比如「物业」「价格敏感」。以后所有会话都能用它。",
         placeholder: "标签名",
         okText: "添加"
       });
@@ -2116,7 +2146,7 @@
         var d = await refFetch("/api/tags", { name: name });
         tagCache = Array.isArray(d.items) ? d.items : tagCache;
       } catch (e) { toast("添加失败：" + e.message); return; }
-      cfgTagCur = name;
+      if (cfgTagsCur.indexOf(name) < 0 && cfgTagsCur.length < 8) cfgTagsCur.push(name);
       renderCfgTags();
       toast("已加标签「" + name + "」，点保存生效");
     });
@@ -2143,7 +2173,7 @@
     $("cfgSchedOn").checked = !!eff.schedOn;
     $("cfgSchedTime").value = eff.schedTime || "23:30";
     $("cfgSchedRange").value = eff.schedRange || "当天 00:00 至今";
-    cfgTagCur = eff.tag || "";
+    cfgTagsCur = (eff.tags || []).slice();
     renderCfgTags();
     // 上次运行记在定时任务上（后端调度器写），不在群配置里，每次打开面板现取
     $("cfgSchedLast").textContent = "上次运行：…";
@@ -2190,7 +2220,7 @@
       schedRange: $("cfgSchedRange").value,
       promptId: $("cfgPromptSel") ? $("cfgPromptSel").value : "",
       modelId: $("cfgModelSel") ? $("cfgModelSel").value : "",
-      tag: cfgTagCur,
+      tags: cfgTagsCur.slice(),
       wordList: $("cfgWords").value.split(/[\s,，\n]+/).filter(Boolean),
     };
     Array.prototype.forEach.call(document.querySelectorAll(".cfg-sw"), function (el) {
@@ -2206,8 +2236,12 @@
       var d = await cfgFetch("/api/group-config", Object.assign({ sid: st.current }, vals));
       gcfgState.own = d.own;
       applyGroupCfg(st.current, vals);   // 定时任务由后端在保存时同步，这里只更新本地缓存
+      // 侧栏的标签跟着变，不用重新拉整个会话列表
+      var cur = sessionById(st.current);
+      if (cur) cur.tags = vals.tags.slice();
+      renderSessions();
       // 标签/模型/提示词都可能变，缓存的回复参考已经不成立了，下次进 tab 重新生成
-      st.ref.cache = {};
+      st.ref.replies = {};
       st.ref.sid = null;
       if (!quiet) toast("本群配置已保存");
       return true;
@@ -2230,7 +2264,7 @@
     try {
       await cfgFetch("/api/group-config/reset", { sid: st.current });
       toast("已重置为跟随全局");
-      st.ref.cache = {};
+      st.ref.replies = {};
       st.ref.sid = null;
       await fillCfg();               // 后端重置时一并删掉了这个群的定时任务
     } catch (e) { toast("重置失败：" + e.message); }

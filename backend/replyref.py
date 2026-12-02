@@ -35,14 +35,22 @@ TAG_HINTS = {
 }
 
 
-def _tag_hint(tag: str) -> str:
-    t = (tag or "").strip()
-    if not t:
+def _tag_hint(tags) -> str:
+    """把一组标签翻成语气要求。
+
+    标签是用户对这个会话的定性（客户 + 价格敏感 + 老客户 这种），
+    不分主次：全部读进去，内置的用预设策略，自定义的直接把词交给模型。
+    """
+    items = [str(t).strip() for t in (tags or []) if str(t).strip()]
+    if not items:
         return "还没打标签。按中性、稳妥的职场语气处理"
-    if t in TAG_HINTS:
-        return TAG_HINTS[t]
-    # 自定义标签（比如「物业」「供应商」）猜不出语义，就把词本身交给模型
-    return f"用户自定义的关系：「{t}」，按这个词理解双方的距离和语气"
+    parts = []
+    for t in items[:8]:
+        if t in TAG_HINTS:
+            parts.append(f"{t}（{TAG_HINTS[t]}）")
+        else:
+            parts.append(f"{t}（用户自定义的定性，按这个词理解双方距离和背景）")
+    return "、".join(parts)
 
 
 def _when(seq) -> str:
@@ -81,7 +89,7 @@ def target_of(items: list[dict]) -> dict | None:
     return None
 
 
-def build_prompt(session_name: str, items: list[dict], tag: str,
+def build_prompt(session_name: str, items: list[dict], tags,
                  dir_key: str = "base", seed: int = 0) -> str:
     """拼提示词。结构固定，方便模型对齐，也方便出问题时逐段排查。"""
     target = target_of(items)
@@ -92,14 +100,15 @@ def build_prompt(session_name: str, items: list[dict], tag: str,
     if seed:
         seed_hint = ("\n这是第 " + str(seed + 1) + " 次改稿：换一种说法，"
                      "开头和句式都要和上一版不同，别套同一个模板。\n")
+    tag_text = "、".join(str(t).strip() for t in (tags or []) if str(t).strip()) or "（未标注）"
 
     return (
         "你是微信聊天里的措辞助手。下面是一段聊天记录，最后一条是对方刚发来、需要回的那条。\n"
         "你的任务：判断现在是什么局面，然后给出**一条**可以直接发出去的回复。\n\n"
         f"会话：{session_name}\n"
         f"要回的人是：{who}\n"
-        f"我给这个会话打的标签：{tag or '（未标注）'}\n"
-        f"标签含义：{_tag_hint(tag)}\n"
+        f"我给这个会话打的标签：{tag_text}\n"
+        f"标签含义：{_tag_hint(tags)}\n"
         f"{seed_hint}\n"
         "【聊天记录】\n"
         f"{lines}\n\n"
@@ -123,10 +132,53 @@ def build_prompt(session_name: str, items: list[dict], tag: str,
     )
 
 
+def build_reply_prompt(session_name: str, items: list[dict], tags,
+                       dir_key: str = "base", seed: int = 0,
+                       analysis: dict | None = None) -> str:
+    """只重写回复，不重新判断局面。
+
+    判断和拆解是一次定下来的：用户点「幽默点」想换的是说法，不是让你
+    把刚才那个判断推翻。所以这里把已经给出的判断当既定前提喂回去。
+    """
+    target = target_of(items)
+    who = ((target or {}).get("sender") or {}).get("name") or "对方"
+    lines = "\n".join(_line(m) for m in items)
+    hint = DIRS.get(dir_key) or DIRS["base"]
+    seed_hint = ""
+    if seed:
+        seed_hint = ("这是第 " + str(seed + 1) + " 次改稿：换一种说法，"
+                     "开头和句式都要和上一版不同，别套同一个模板。\n")
+    tag_text = "、".join(str(t).strip() for t in (tags or []) if str(t).strip()) or "（未标注）"
+    a = analysis or {}
+
+    return (
+        "你已经看过下面这段聊天记录，判断如下。这是既定前提，不要推翻，也不要重新解释：\n"
+        f"· 局面：{a.get('verdict') or '（未提供）'}\n"
+        f"· 对方诉求：{a.get('need') or '（未提供）'}\n\n"
+        "现在只重写那条回复。\n\n"
+        f"会话：{session_name}\n"
+        f"要回的人是：{who}\n"
+        f"我给这个会话打的标签：{tag_text}\n"
+        f"标签含义：{_tag_hint(tags)}\n"
+        f"方向：{hint}\n"
+        f"{seed_hint}\n"
+        "【聊天记录】\n"
+        f"{lines}\n\n"
+        "只输出这个 JSON，不要 markdown 代码块，不要多余的字：\n"
+        '{"reply": {"text": "可以直接发出去的中文回复", "effect": "这句发出去会发生什么，一句话"}}\n\n'
+        "硬性要求：\n"
+        "1. reply 只能有一条，不要给多个方案，不要编号，不要加解释\n"
+        "2. 时间 / 金额 / 承诺 / 结论这类具体事实，一律写成 [待填:说明]，不要编\n"
+        "3. 群聊里 reply 开头带 @对方名字；单聊不用带\n"
+        "4. 不写「我确认过」「数据显示」这类替用户背书的话\n"
+        "5. 不评价对方人品，只说事\n"
+    )
+
+
 _FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.I)
 
 
-def parse(text: str) -> dict:
+def _loads(text: str) -> dict:
     """从模型返回里抠出 JSON。
 
     不开 response_format（那家服务商开了会把参数当内容返回，见 ai.call_model
@@ -145,6 +197,12 @@ def parse(text: str) -> dict:
         raise ValueError("模型返回的 JSON 解析失败") from None
     if not isinstance(obj, dict):
         raise ValueError("模型返回的不是对象")
+    return obj
+
+
+def parse(text: str) -> dict:
+    """完整结果：判断 + 拆解 + 一条回复。"""
+    obj = _loads(text)
 
     reply = obj.get("reply")
     if isinstance(reply, str):
@@ -168,3 +226,15 @@ def parse(text: str) -> dict:
         "subtext": sub,
         "reply": {"text": _s(reply.get("text"), 600), "effect": _s(reply.get("effect"), 200)},
     }
+
+
+def parse_reply(text: str) -> dict:
+    """只取 reply 字段。模型多给了别的字段就忽略。"""
+    obj = _loads(text)
+    reply = obj.get("reply")
+    if isinstance(reply, str):
+        reply = {"text": reply, "effect": ""}
+    if not isinstance(reply, dict) or not str(reply.get("text") or "").strip():
+        raise ValueError("模型没有给出回复内容")
+    return {"reply": {"text": str(reply.get("text")).strip()[:600],
+                      "effect": str(reply.get("effect") or "").strip()[:200]}}

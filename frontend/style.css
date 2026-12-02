@@ -1121,26 +1121,29 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .md-body .blk-head{margin-bottom:10px}
 
 /* ================= 回复参考 =================
-   右栏第一个 tab。顶部一行固定（标签 / 最新时间 / 读了多少条），
-   下面是可滚动的「判断 → 拆解 → 一条回复 → 方向键」。
-   一次只给一条：四个方向常显，强度由会话标签决定，不靠藏按钮。 */
+   右栏第一个 tab。结构常驻：标题、字段名、回复卡的框先在，值等生成后填。
+   一次只给一条；换方向 / 换一个只重写回复，上面的判断和拆解不动。 */
 
 .ref-pane{padding:0;gap:0;overflow:hidden}
 
 .ref-top{flex:0 0 auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap;
   padding:8px 12px;border-bottom:1px solid var(--line);background:var(--card)}
-.ref-tag{display:inline-flex;align-items:center;gap:3px;font-size:var(--fs-xs);font-weight:600;
-  color:var(--accent-ink);background:var(--accent-soft);border-radius:5px;padding:2px 7px;transition:background .12s}
-.ref-tag:hover{background:rgba(7,193,96,.18)}
+.ref-tags{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
+/* 标签只读展示：显示这次用了哪几个，不给切换入口（改只走群配置） */
+.ref-tag{font-size:var(--fs-2xs);font-weight:600;color:var(--accent-ink);
+  background:var(--accent-soft);border-radius:5px;padding:1px 7px;white-space:nowrap}
 .ref-tag.none{color:var(--text-3);background:transparent;font-weight:500;
   border:1px dashed var(--line-strong)}
-.ref-tag .caret{font-size:10px;opacity:.7}
-.ref-meta{font-size:var(--fs-2xs);color:var(--text-3);display:inline-flex;align-items:center;
-  gap:3px;flex-wrap:wrap}
+.ref-meta{font-size:var(--fs-2xs);color:var(--text-3);display:inline-flex;align-items:center;gap:3px}
 .ref-meta b{color:var(--text-2);font-weight:600}
+.ref-acts{margin-left:auto;display:inline-flex;align-items:center;gap:5px;
+  font-size:var(--fs-2xs);color:var(--text-3)}
 .ref-sel{font-size:var(--fs-2xs);color:var(--text-2);background:var(--card);
   border:1px solid var(--line-strong);border-radius:5px;padding:0 2px;cursor:pointer;outline:0}
 .ref-sel:hover{border-color:var(--accent-line)}
+.ref-regen{font-size:var(--fs-2xs);color:var(--text-2);border:1px solid var(--line-strong);
+  border-radius:5px;padding:2px 7px;background:var(--card);white-space:nowrap}
+.ref-regen:hover{color:var(--accent-ink);border-color:var(--accent-line);background:var(--accent-soft)}
 
 .ref-body{flex:1;min-height:0;overflow-y:auto;padding:12px 14px 18px}
 .ref-body .empty{padding:44px 10px}
@@ -1150,6 +1153,21 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .ref-pane .an-title:first-child{margin-top:0}
 .ref-pane .an-title::after{content:"";flex:1;height:1px;background:var(--line)}
 .ref-pane .verdict{margin:0;font-size:var(--fs-sm);line-height:1.85;color:var(--text)}
+
+/* 没生成时值的位置：淡灰提示，不占一大块白 */
+.ref-wait{color:var(--text-3);font-size:var(--fs-2xs)}
+.ref-err{color:#c0392b;font-size:var(--fs-sm)}
+[data-theme="dark"] .ref-err{color:#ff8a80}
+
+/* 骨架线只占「值」那一行，标题始终可见 —— 不是整片加载 */
+.ref-line{display:block;height:10px;margin:4px 0;border-radius:5px;
+  background:linear-gradient(90deg,var(--chip) 25%,var(--surface) 50%,var(--chip) 75%);
+  background-size:200% 100%;animation:refSh 1.2s infinite linear}
+@keyframes refSh{0%{background-position:200% 0}100%{background-position:-200% 0}}
+
+/* 内容落到框里时轻轻淡入，看起来是"填进去"而不是"整片刷出来" */
+.ref-pane .fade{animation:refIn .26s ease both}
+@keyframes refIn{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
 
 .ref-pane .kv{display:grid;gap:7px;margin:0}
 .ref-pane .kv>div{display:grid;grid-template-columns:58px 1fr;gap:8px;align-items:start}
@@ -1179,11 +1197,18 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .ans-copy{flex:0 0 auto;font-size:var(--fs-xs);color:#fff;background:var(--accent);
   border-radius:6px;padding:4px 12px;font-weight:600}
 .ans-copy:hover{filter:brightness(1.06)}
+.ans-copy:disabled{opacity:.45;cursor:not-allowed;filter:none}
 
 /* 待填：复制前一定要看见，所以给琥珀底 + 虚线下划线 */
 .ref-pane .fill{background:rgba(255,159,10,.16);color:#a35b00;border-bottom:1px dashed #ff9f0a;
   border-radius:3px 3px 0 0;padding:0 3px}
 [data-theme="dark"] .ref-pane .fill{color:#ffc46b}
+
+/* 还没生成：一个主按钮；生成过：换成方向键 */
+.ref-gen{margin-top:14px;width:100%;height:38px;border-radius:8px;background:var(--accent);
+  color:#fff;font-size:var(--fs-md);font-weight:600;box-shadow:0 1px 3px rgba(7,193,96,.28)}
+.ref-gen:hover{filter:brightness(1.04)}
+.ref-gen:disabled{opacity:.5;cursor:progress;box-shadow:none;filter:none}
 
 /* 方向键：紧跟卡片下方，不钉在面板底部 —— 内容短时那会脱开一大截 */
 .ref-pane .dirs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;
@@ -1193,34 +1218,11 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .dir:hover{border-color:var(--accent-line);color:var(--accent-ink);background:var(--accent-soft)}
 .dir.on{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent-ink);font-weight:600}
 .dir.ghost{border-style:dashed}
+.dir:disabled{opacity:.5;cursor:default}
+.dir:disabled:hover{border-color:var(--line-strong);color:var(--text-2);background:var(--card)}
 .dir-sep{width:1px;height:14px;background:var(--line-strong);margin:0 2px}
 
-/* 生成中的骨架：形状和结果一致，出结果时不会跳一下 */
-.ref-sk{display:flex;flex-direction:column;gap:8px}
-.ref-sk i{display:block;height:11px;border-radius:6px;
-  background:linear-gradient(90deg,var(--chip) 25%,var(--surface) 50%,var(--chip) 75%);
-  background-size:200% 100%;animation:refSh 1.2s infinite linear}
-.ref-sk i.card{height:88px;border-radius:10px;margin-top:6px}
-@keyframes refSh{0%{background-position:200% 0}100%{background-position:-200% 0}}
-
-/* 标签弹层：候选词 + 就地新增 */
-.tag-pop{position:fixed;z-index:90;width:218px;background:var(--card);border:1px solid var(--line-strong);
-  border-radius:10px;box-shadow:var(--shadow-pop);padding:8px}
-.tp-head{font-size:var(--fs-2xs);color:var(--text-3);padding:2px 4px 7px}
-.tp-grid{display:flex;flex-wrap:wrap;gap:5px}
-.tp-chip{font-size:var(--fs-xs);padding:3px 9px;border-radius:6px;border:1px solid var(--line-strong);
-  background:var(--card);color:var(--text-2)}
-.tp-chip:hover{border-color:var(--text-3)}
-.tp-chip.on{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent-ink);font-weight:600}
-.tp-new{display:flex;gap:5px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
-.tp-input{flex:1;min-width:0;height:26px;padding:0 7px;font-size:var(--fs-xs);color:var(--text);
-  background:var(--surface);border:1px solid var(--line);border-radius:6px;outline:0}
-.tp-input:focus{border-color:var(--accent-line)}
-.tp-add{flex:0 0 auto;height:26px;padding:0 9px;border-radius:6px;background:var(--accent);
-  color:#fff;font-size:var(--fs-xs);font-weight:600}
-.tp-foot{margin-top:7px;font-size:var(--fs-2xs);color:var(--text-3);line-height:1.5}
-
-/* 群配置里的标签 chip */
+/* 群配置里的标签 chip（多选） */
 .tag-grid{display:flex;flex-wrap:wrap;gap:5px}
 .tag-grid .tg{font-size:var(--fs-sm);padding:4px 10px;border-radius:6px;
   border:1px solid var(--line-strong);background:var(--card);color:var(--text-2)}
