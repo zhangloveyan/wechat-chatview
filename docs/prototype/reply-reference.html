@@ -1,0 +1,828 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>智能回复参考 · 交互原型 v1</title>
+<style>
+:root{
+  --bg:#f2f3f5; --sidebar:#f3f4f6; --panel:#fff; --chat:#fafbfc;
+  --surface:#f2f3f5; --chip:rgba(0,0,0,.05);
+  --text:#17181a; --text-2:#656a72; --text-3:#9aa0a8;
+  --line:rgba(0,0,0,.07); --line-strong:rgba(0,0,0,.14);
+  --accent:#07c160; --accent-ink:#05864a; --accent-soft:rgba(7,193,96,.1); --accent-line:rgba(7,193,96,.38);
+  --bubble-self:#95ec69; --bubble-other:#eef0f3;
+  --red:#fa5151; --red-ink:#c0392b; --amber:#ff9f0a; --amber-ink:#a35b00;
+  --shadow:0 1px 2px rgba(0,0,0,.05);
+  --shadow-lg:0 8px 28px rgba(0,0,0,.12);
+  --fs-2xs:12px; --fs-xs:12.5px; --fs-sm:13px; --fs-md:14px; --fs-lg:15px;
+}
+*{box-sizing:border-box}
+html,body{margin:0;height:100%;overflow:hidden}
+body{
+  font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Hiragino Sans GB","Microsoft YaHei","Segoe UI",sans-serif;
+  font-size:15px; color:var(--text); background:var(--bg); -webkit-font-smoothing:antialiased;
+}
+button{font-family:inherit;border:0;background:none;cursor:pointer;color:inherit;padding:0}
+::-webkit-scrollbar{width:8px;height:8px}
+::-webkit-scrollbar-thumb{background:rgba(0,0,0,.14);border-radius:8px}
+::-webkit-scrollbar-track{background:transparent}
+
+/* ---------- 三栏骨架 ---------- */
+.app{display:flex;height:100vh;overflow:hidden}
+
+/* 左：会话列表 */
+.side{flex:0 0 268px;width:268px;background:var(--sidebar);border-right:1px solid var(--line);display:flex;flex-direction:column}
+.side-head{padding:14px 16px 10px}
+.brand{font-size:15px;font-weight:700;letter-spacing:.2px;display:flex;align-items:center;gap:7px}
+.brand i{width:7px;height:7px;border-radius:50%;background:var(--accent);display:block}
+.side-sub{font-size:12px;color:var(--text-3);margin-top:4px}
+.slist{flex:1;overflow:auto;padding:4px 8px 12px}
+.sitem{display:flex;gap:10px;padding:9px 10px;border-radius:9px;cursor:pointer;transition:background .13s}
+.sitem:hover{background:rgba(0,0,0,.04)}
+.sitem.on{background:#fff;box-shadow:var(--shadow)}
+.sav{width:36px;height:36px;flex:0 0 36px;border-radius:8px;display:grid;place-items:center;color:#fff;font-size:14px;font-weight:600;letter-spacing:0}
+.sav.a{background:linear-gradient(135deg,#4b8bf5,#3a6fd8)}
+.sav.b{background:linear-gradient(135deg,#f0a34b,#d8832f)}
+.sinfo{min-width:0;flex:1}
+.sname{font-size:14px;font-weight:500;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sprev{font-size:12.5px;color:var(--text-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-top:2px}
+.smeta{font-size:12px;color:var(--text-3);flex:0 0 auto}
+
+/* 中：聊天区 */
+.main{flex:1;min-width:0;display:flex;flex-direction:column;background:var(--chat)}
+.chat-head{height:56px;flex:0 0 56px;display:flex;align-items:center;gap:10px;padding:0 18px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.6);backdrop-filter:saturate(1.4) blur(8px)}
+.chat-name{font-size:15.5px;font-weight:600}
+.chat-tag{font-size:11.5px;color:var(--text-2);background:var(--chip);padding:2px 7px;border-radius:20px}
+.chat-ops{margin-left:auto;display:flex;gap:6px}
+.tool{font-size:12.5px;color:var(--text-2);padding:5px 11px;border-radius:7px;border:1px solid var(--line-strong);background:#fff;transition:.13s}
+.tool:hover{color:var(--accent-ink);border-color:var(--accent-line);background:var(--accent-soft)}
+
+.chat{flex:1;overflow:auto;padding:16px 18px 40px;display:flex;flex-direction:column}
+/* 消息少时也要贴着底部，像真实会话；用 margin-top:auto 而不是 justify-content，
+   否则内容超出容器时向上滚会失效 */
+.chat > .day:first-child{margin-top:auto}
+.day{text-align:center;margin:6px 0 14px}
+.day span{font-size:11.5px;color:var(--text-3);background:rgba(0,0,0,.035);padding:3px 9px;border-radius:20px}
+
+.msg{display:flex;gap:9px;padding:5px 0;align-items:flex-start}
+.msg.self{flex-direction:row-reverse}
+.mav{width:32px;height:32px;flex:0 0 32px;border-radius:7px;display:grid;place-items:center;color:#fff;font-size:12.5px;font-weight:600;margin-top:2px}
+.mid{display:flex;align-items:center;gap:8px;max-width:min(600px,68%)}
+.msg.self .mid{flex-direction:row-reverse}
+.msender{font-size:12px;color:var(--text-3);margin-bottom:4px}
+.bubble{
+  padding:9px 13px;border-radius:8px;background:var(--bubble-other);
+  font-size:15px;line-height:1.62;word-break:break-word;white-space:pre-wrap;
+  box-shadow:0 1px 1px rgba(0,0,0,.03);
+}
+.msg.self .bubble{background:var(--bubble-self)}
+.bubble .link{color:#2f6fd0;text-decoration:none;border-bottom:1px solid rgba(47,111,208,.35)}
+
+/* 悬停出现的「参考」 */
+.refbtn{
+  flex:0 0 auto;opacity:0;transform:translateX(-2px);
+  font-size:12px;color:var(--text-2);background:#fff;
+  border:1px solid var(--line-strong);border-radius:20px;padding:4px 10px;
+  transition:opacity .15s,transform .15s,color .15s,border-color .15s,background .15s;
+  white-space:nowrap;
+}
+.msg:hover .refbtn{opacity:1;transform:translateX(0)}
+.refbtn:hover{color:var(--accent-ink);border-color:var(--accent-line);background:var(--accent-soft)}
+.refbtn:active{transform:scale(.96)}
+
+/* 右：抽屉 */
+/* inner 用绝对定位钉在右边缘：① 保证撑满 100vh，不靠 height:100% 猜；
+   ② 收起时从右侧被裁掉，展开就是"滑进来"，不会先压缩内容再展开 */
+.drawer{
+  position:relative;height:100vh;flex:0 0 auto;width:0;overflow:hidden;
+  background:var(--panel);border-left:1px solid var(--line);
+  transition:width .26s cubic-bezier(.4,0,.2,1);
+}
+.drawer.open{width:480px}
+.drawer-inner{
+  position:absolute;top:0;right:0;bottom:0;width:480px;
+  display:flex;flex-direction:column;min-height:0;
+}
+
+.d-head{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:13px 16px;border-bottom:1px solid var(--line)}
+.d-title{font-size:15px;font-weight:650;display:flex;align-items:baseline;gap:8px}
+.d-sub{font-size:12px;color:var(--text-3);font-weight:400}
+.d-close{margin-left:auto;width:26px;height:26px;border-radius:7px;color:var(--text-3);font-size:13px;display:grid;place-items:center}
+.d-close:hover{background:var(--chip);color:var(--text)}
+
+/* 参数条 */
+.params{flex:0 0 auto;padding:10px 16px;border-bottom:1px solid var(--line);background:#fcfcfd}
+.prow{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.prow + .prow{margin-top:8px}
+.plabel{font-size:12px;color:var(--text-3);flex:0 0 auto}
+.psel{
+  font-size:12.5px;color:var(--text);background:#fff;border:1px solid var(--line-strong);
+  border-radius:7px;padding:3px 8px;cursor:pointer;appearance:none;padding-right:20px;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='6'><path d='M1 1l3 3 3-3' stroke='%239aa0a8' stroke-width='1.3' fill='none' stroke-linecap='round'/></svg>");
+  background-repeat:no-repeat;background-position:right 6px center;
+}
+.psel:hover{border-color:var(--accent-line)}
+.pdiv{width:1px;height:14px;background:var(--line-strong);margin:0 2px}
+.sty{
+  font-size:12px;padding:3px 9px;border-radius:20px;border:1px solid var(--line-strong);
+  color:var(--text-3);background:#fff;transition:.13s;
+}
+.sty:hover{border-color:var(--text-3);color:var(--text-2)}
+.sty.on{color:var(--accent-ink);border-color:var(--accent-line);background:var(--accent-soft);font-weight:600}
+
+/* 内容区 */
+.d-body{flex:1;overflow:auto;padding:16px 16px 8px;min-height:0}
+
+.an-sec{margin-bottom:15px}
+.an-title{font-size:11.5px;color:var(--text-3);letter-spacing:.06em;margin-bottom:6px;display:flex;align-items:center;gap:6px}
+.an-title::after{content:"";flex:1;height:1px;background:var(--line)}
+.verdict{font-size:14.5px;line-height:1.78;color:var(--text);margin:0}
+.verdict mark{background:rgba(250,81,81,.13);color:var(--red-ink);padding:0 3px;border-radius:3px;font-weight:600}
+
+.kv{display:grid;grid-template-columns:44px 1fr;gap:10px;padding:8px 0;border-top:1px dashed var(--line)}
+.kv:first-of-type{border-top:0;padding-top:2px}
+.kv dt{font-size:12px;color:var(--text-3);padding-top:2px}
+.kv dd{margin:0;font-size:13.5px;line-height:1.7}
+.kv dd .alt{color:var(--text-2)}
+.emo{display:flex;align-items:center;gap:7px;flex-wrap:wrap}
+.emo b{font-weight:600}
+.dots{display:inline-flex;gap:3px;margin-right:3px}
+.dot{width:5px;height:5px;border-radius:50%;background:var(--line-strong)}
+.dot.on{background:var(--red)}
+.cue{font-size:12px;color:var(--text-2);background:var(--chip);padding:1.5px 7px;border-radius:5px}
+.sub-list{margin:0;padding-left:15px}
+.sub-list li{margin:3px 0}
+
+/* 风险卡 */
+.risk-card{border:1px solid rgba(250,81,81,.28);background:rgba(250,81,81,.045);border-radius:10px;padding:10px 12px;margin-bottom:15px}
+.risk-card .rt{font-size:11.5px;color:var(--red-ink);font-weight:650;letter-spacing:.04em;margin-bottom:5px;display:flex;align-items:center;gap:5px}
+.risk-item{font-size:13px;line-height:1.65;color:var(--text);margin:4px 0}
+.risk-item b{font-weight:600}
+.risk-item .arrow{color:var(--red);margin:0 3px}
+.risk-item .after{color:var(--text-2)}
+
+/* tabs */
+.tabs{display:flex;gap:3px;background:var(--surface);padding:3px;border-radius:9px;margin-bottom:11px}
+.tab{
+  flex:1;font-size:12.5px;padding:6px 3px;border-radius:7px;color:var(--text-2);
+  position:relative;transition:.14s;white-space:nowrap;
+}
+.tab:hover{color:var(--text)}
+.tab.on{background:#fff;color:var(--text);font-weight:650;box-shadow:var(--shadow)}
+.tab.blocked{color:var(--text-3)}
+.tab.blocked::after{
+  content:"";position:absolute;top:5px;right:6px;width:5px;height:5px;border-radius:50%;background:var(--amber);
+}
+
+/* 候选卡 */
+.cand{border:1px solid var(--line);border-radius:12px;padding:11px 12px;margin-bottom:9px;transition:.15s;background:#fff}
+.cand:hover{border-color:var(--accent-line);box-shadow:0 2px 10px rgba(7,193,96,.07)}
+.cand-text{margin:0 0 9px;font-size:14.5px;line-height:1.72}
+.fill{
+  background:rgba(255,159,10,.15);color:var(--amber-ink);
+  border-bottom:1px dashed var(--amber);border-radius:4px 4px 0 0;padding:1px 4px;font-size:13.5px;
+}
+.cand-meta{display:flex;align-items:flex-start;gap:8px;font-size:12.5px;color:var(--text-2);line-height:1.55}
+.cand-meta .eff{flex:1;min-width:0}
+.badge{flex:0 0 auto;font-size:11.5px;padding:1.5px 7px;border-radius:20px;font-weight:600}
+.badge.low{background:rgba(7,193,96,.12);color:var(--accent-ink)}
+.badge.mid{background:rgba(255,159,10,.15);color:var(--amber-ink)}
+.badge.high{background:rgba(250,81,81,.12);color:var(--red-ink)}
+.cand-ops{display:flex;align-items:center;gap:4px;margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
+.cand-ops button{font-size:12.5px;color:var(--text-2);padding:3px 8px;border-radius:6px;transition:.12s}
+.cand-ops button:hover{background:var(--chip);color:var(--text)}
+.cand-ops .copy{color:var(--accent-ink);font-weight:650;margin-left:auto;margin-right:0}
+.cand-ops .copy:hover{background:var(--accent-soft)}
+.cand-ops .bad:hover{color:var(--red-ink);background:rgba(250,81,81,.07)}
+
+/* 未生成 */
+.blk{padding:34px 20px;text-align:center;border:1px dashed var(--line-strong);border-radius:12px;background:#fcfcfd}
+.blk-ico{width:32px;height:32px;border-radius:50%;background:var(--chip);display:grid;place-items:center;margin:0 auto 10px;color:var(--text-3);font-size:15px}
+.blk-t{font-size:13.5px;font-weight:600;margin-bottom:5px}
+.blk-d{font-size:12.5px;color:var(--text-2);line-height:1.7;max-width:300px;margin:0 auto}
+
+/* 骨架 */
+.sk{border-radius:8px;background:linear-gradient(90deg,#f0f1f3 25%,#f7f8f9 50%,#f0f1f3 75%);background-size:200% 100%;animation:sh 1.2s infinite linear}
+@keyframes sh{0%{background-position:200% 0}100%{background-position:-200% 0}}
+.sk-line{height:12px;margin-bottom:9px}
+.sk-card{height:76px;margin-bottom:9px;border-radius:10px}
+
+/* 底部 */
+.d-foot{flex:0 0 auto;display:flex;align-items:center;gap:10px;padding:10px 16px;border-top:1px solid var(--line);background:#fcfcfd}
+.btn-ghost{font-size:13px;color:var(--text-2);border:1px solid var(--line-strong);border-radius:8px;padding:6px 14px;background:#fff;transition:.13s}
+.btn-ghost:hover{color:var(--accent-ink);border-color:var(--accent-line);background:var(--accent-soft)}
+.foot-note{font-size:11.5px;color:var(--text-3);margin-left:auto}
+
+/* toast */
+.toast{
+  position:fixed;left:50%;bottom:36px;transform:translate(-50%,14px);
+  background:rgba(23,24,26,.92);color:#fff;font-size:13px;padding:9px 16px;border-radius:9px;
+  opacity:0;pointer-events:none;transition:.22s;box-shadow:0 6px 20px rgba(0,0,0,.22);z-index:99;
+  max-width:80vw;line-height:1.5;
+}
+.toast.on{opacity:1;transform:translate(-50%,0)}
+
+/* 评审提示 */
+.hint{
+  position:fixed;left:288px;top:66px;display:flex;align-items:center;gap:9px;
+  background:#fff;border:1px solid var(--line-strong);border-radius:20px;padding:7px 13px;
+  font-size:12.5px;color:var(--text-2);box-shadow:var(--shadow-lg);z-index:60;transition:.2s;
+}
+.hint b{color:var(--accent-ink);font-weight:650}
+.hint button{color:var(--text-3);font-size:14px;line-height:1}
+.hint button:hover{color:var(--text)}
+.hint.off{opacity:0;pointer-events:none;transform:translateY(6px)}
+</style>
+</head>
+<body>
+
+<div class="app">
+  <!-- 左：会话 -->
+  <aside class="side">
+    <div class="side-head">
+      <div class="brand"><i></i>chatview</div>
+      <div class="side-sub">原型 · 数据为示例</div>
+    </div>
+    <div class="slist" id="slist"></div>
+  </aside>
+
+  <!-- 中：聊天 -->
+  <main class="main">
+    <header class="chat-head">
+      <span class="chat-name" id="chatName">—</span>
+      <span class="chat-tag" id="chatTag">—</span>
+      <div class="chat-ops">
+        <button class="tool" id="btnSituation">看局势</button>
+        <button class="tool" id="btnExport">导出</button>
+      </div>
+    </header>
+    <div class="chat" id="chat"></div>
+  </main>
+
+  <!-- 右：抽屉 -->
+  <section class="drawer" id="drawer">
+    <div class="drawer-inner">
+      <header class="d-head">
+        <div class="d-title">回复参考 <span class="d-sub" id="dSub"></span></div>
+        <button class="d-close" id="dClose" aria-label="关闭">✕</button>
+      </header>
+      <div class="params" id="params"></div>
+      <div class="d-body" id="dBody"></div>
+      <div class="d-foot">
+        <button class="btn-ghost" id="dRefresh">换一批</button>
+        <span class="foot-note">仅给参考，不会发送</span>
+      </div>
+    </div>
+  </section>
+</div>
+
+<div class="toast" id="toast"></div>
+<div class="hint" id="hint">
+  <span>鼠标移到消息上 → 点<b>「参考」</b></span>
+  <button id="hintX">✕</button>
+</div>
+
+<script>
+/* ============================================================
+   数据
+   ============================================================ */
+
+const STYLES = [
+  {key:'calm',  name:'稳妥'},
+  {key:'humor', name:'幽默'},
+  {key:'edge',  name:'适度怼'},
+  {key:'hype',  name:'群聊吹水'}
+];
+
+const SESSIONS = [
+  {
+    id:'s1', name:'张总 · 报价沟通', tag:'单聊 · 客户', av:'张', avc:'#4b8bf5',
+    prev:'这个方案你们是不是又没考虑过成本？',
+    time:'09:41',
+    msgs:[
+      {id:'y1', d:'昨天', self:false, sender:'张总', av:'张', avc:'#4b8bf5', t:'16:20',
+       text:'方案什么时候能给个初版'},
+      {id:'y2', self:true, sender:'我', av:'我', avc:'#07c160', t:'16:22',
+       text:'周四下班前'},
+      {id:'y3', self:false, sender:'张总', av:'张', avc:'#4b8bf5', t:'17:05',
+       text:'行，别拖'},
+      {id:'m0a', d:'今天', self:false, sender:'张总', av:'张', avc:'#4b8bf5', t:'09:05',
+       text:'早，报价单我收到了'},
+      {id:'m0b', self:true, sender:'我', av:'我', avc:'#07c160', t:'09:06',
+       text:'张总早，有问题随时说'},
+      {id:'m0c', self:false, sender:'张总', av:'张', avc:'#4b8bf5', t:'09:12',
+       text:'比上次高了不少啊'},
+      {id:'m0d', self:true, sender:'我', av:'我', avc:'#07c160', t:'09:14',
+       text:'这版多了数据看板和一键导出，明细我列在附件第 2 页'},
+      {id:'m0e', self:false, sender:'张总', av:'张', avc:'#4b8bf5', t:'09:20',
+       text:'行，我先看看'},
+      {id:'m1', self:false, sender:'张总', av:'张', avc:'#4b8bf5', t:'09:38',
+       text:'对了，上次那个超支的事我还没跟老板提。'},
+      {id:'m2', self:false, sender:'张总', av:'张', avc:'#4b8bf5', t:'09:41',
+       text:'这个方案你们是不是又没考虑过成本？上次也是这样。', sc:'cost'},
+      {id:'m3', self:false, sender:'张总', av:'张', avc:'#4b8bf5', t:'09:41',
+       text:'我不是要吵架，就是想把这个事说清楚。', sc:'cost'}
+    ]
+  },
+  {
+    id:'s2', name:'蜗牛和朋友们', tag:'群聊 · 42人', av:'蜗', avc:'#f0a34b',
+    prev:'兄弟们，我的小程序终于上线了 🎉',
+    time:'14:11',
+    msgs:[
+      {id:'z1', d:'昨天', self:false, sender:'阿May', av:'M', avc:'#8b6ef0', t:'20:11',
+       text:'今天那个直播有人看了吗'},
+      {id:'z2', self:false, sender:'老陈', av:'陈', avc:'#3fa87a', t:'20:15',
+       text:'看了十分钟，讲得一般'},
+      {id:'n0a', d:'今天', self:false, sender:'大熊', av:'熊', avc:'#e0654f', t:'13:02',
+       text:'有人在吗'},
+      {id:'n2', self:false, sender:'大熊', av:'熊', avc:'#e0654f', t:'13:20',
+       text:'有人会写爬虫吗，帮我抓点数据，很快的', sc:'freework'},
+      {id:'n1', self:false, sender:'阿May', av:'M', avc:'#8b6ef0', t:'14:02',
+       text:'周末有人去爬梧桐山吗'},
+      {id:'n3', self:false, sender:'老陈', av:'陈', avc:'#3fa87a', t:'14:05',
+       text:'我可能去，看天气'},
+      {id:'n4', self:false, sender:'小周', av:'周', avc:'#d8a13a', t:'14:11',
+       text:'兄弟们，我的小程序终于上线了 🎉', sc:'launch'},
+      {id:'n5', self:false, sender:'小周', av:'周', avc:'#d8a13a', t:'14:11',
+       text:'蜗牛工具箱 · 一个能在手机上管微信群公告的小东西', sc:'launch'}
+    ]
+  }
+];
+
+const SCENARIOS = {
+  /* ---------- A · 被质疑成本 ---------- */
+  cost:{
+    sub:'张总 · 09:41',
+    relation:'客户', intent:'说明成本', ctx:'10',
+    styles:{calm:true, humor:true, edge:false, hype:true},
+    read:{
+      verdict:'他不是在问成本，是在为<mark>上次超支</mark>找一个说法。<mark>又</mark>和<mark>上次也是这样</mark>连在一起，把你放到了「反复出问题」的位置上。这一句得先拆掉这个前提，再谈成本。',
+      literal:'质疑这版方案没算成本，并且认为这不是第一次。',
+      intent:'先定责，再谈钱。<span class="alt">也可能是为后面压价留出空间。</span>',
+      emotion:{label:'不满', level:3, cue:'「又」「上次也是这样」'},
+      subtext:[
+        '他真正在意的不是成本数字，是「上次的事没被当回事」',
+        '这句是给后面砍价或加条款预留的位置',
+        '「你们」把你和团队绑在一起，不是只针对你个人'
+      ]
+    },
+    risks:[
+      {level:'high', point:'直接认「没考虑成本」', effect:'等于接下「反复出问题」这个定性，后面每个数字都会被拿来验证'},
+      {level:'mid', point:'立刻报一个成本价', effect:'还没搞清他真实诉求就报价，容易被当成可压缩的空间'}
+    ],
+    replies:{
+      calm:[
+        {text:'成本我算了，只是这版按效果优先排的，没把取舍摆到明面上，这是我的问题。我把三档成本拆开列一版，[待填:明天上午] 发您，您看哪档合适我们再往下走。',
+         eff:'认了「没摆明」这个具体问题，没认「没考虑」，也没承诺降价', risk:'low'},
+        {text:'这块我补一份成本拆解给您，按必须项和可选项分开。您先看结构，数字我们再对。',
+         eff:'把话题从「态度」拉回「材料」，争取一天缓冲', risk:'low'},
+        {text:'这样，我 [待填:今天 18:00 前] 把三档成本拆解发您，按必须项和可选项分开。您先划结构，数字我们再对。',
+         eff:'给了一个具体时间点，但时间由你填——系统不替你承诺', risk:'low'}
+      ],
+      humor:[
+        {text:'考虑了，就是考虑得比较乐观。我把它掰开给您看，哪块该省您直接划。',
+         eff:'自嘲落点在「乐观」这个判断上，不伤对方也不伤自己', risk:'mid'}
+      ],
+      edge:[
+        {text:'成本测算在第一版第 3 页，上周三发您的时候一起发的。可能附件太多被压下去了，我再单独发一遍。',
+         eff:'用事实推翻「没考虑」，全程没有一句评价对方的话', risk:'mid'},
+        {text:'上次超支的复盘我们做过一版，里面三条改进这版都落进去了。要不我把那份也一起发您，对着看更清楚。',
+         eff:'把「上次」从把柄变成进度，反守为攻', risk:'mid'}
+      ],
+      hype:{
+        blocked:true,
+        reason:'这是单聊，对方还在不满。起哄会把事情搞砸，也没人接。'
+      }
+    }
+  },
+
+  /* ---------- B · 群里报喜 ---------- */
+  launch:{
+    sub:'蜗牛和朋友们 · 14:11',
+    relation:'群友', intent:'只是接话', ctx:'10',
+    styles:{calm:true, humor:true, edge:true, hype:true},
+    read:{
+      verdict:'小周在群里报喜，<mark>终于</mark>说明这事拖了很久。他要的是「有人接住」，不是评价。这种时候最忌只说一个「牛」，也最忌追问细节——那会把庆祝变成评审。',
+      literal:'小程序上线了，通知大家。',
+      intent:'求认可，顺便让群里知道他最近在做什么。',
+      emotion:{label:'兴奋', level:2, cue:'「终于」+ 🎉'},
+      subtext:[
+        '「终于」暗示过程不顺，他可能憋了很久',
+        '发在群里而不是私聊，是想被更多人看到'
+      ]
+    },
+    risks:[
+      {level:'mid', point:'追问技术细节或直接提改进建议', effect:'把庆祝变成评审，他会觉得扫兴'}
+    ],
+    replies:{
+      calm:[
+        {text:'恭喜！从 0 到能跑是最难的一步，后面就顺了。',
+         eff:'稳，给了肯定，也给了接下来的台阶', risk:'low'}
+      ],
+      humor:[
+        {text:'恭喜！建议先截图存证。等用户开始提需求那天，你会怀念现在这个版本。',
+         eff:'熟人式共情，不抢他的主角位置', risk:'low'}
+      ],
+      edge:{
+        blocked:true,
+        reason:'人家在报喜，这时候怼没有任何由头。硬给只会显得刻薄。'
+      },
+      hype:[
+        {text:'@小周 终于等到！这个必须发个红包庆祝一下 🎉',
+         eff:'把气氛推上去，还把话题递回给他', risk:'low'},
+        {text:'@小周 我先注册为敬，第一批用户算我一个。',
+         eff:'用行动捧场，比嘴上夸更有分量', risk:'low'}
+      ]
+    }
+  },
+
+  /* ---------- C · 群里被当免费劳力 ---------- */
+  freework:{
+    sub:'蜗牛和朋友们 · 13:20',
+    relation:'群友', intent:'拒绝', ctx:'10',
+    styles:{calm:true, humor:true, edge:true, hype:true},
+    read:{
+      verdict:'大熊在群里公开求助，<mark>很快的</mark>是给自己减负的说法，不是给你的承诺。公开场合直接拒会让他下不来台，但答应下来大概率是白干。',
+      literal:'找人帮忙写爬虫抓数据。',
+      intent:'免费找个人干活，顺便试试群里谁好用。',
+      emotion:{label:'随意', level:1, cue:'「很快的」'},
+      subtext:[
+        '「很快的」在预先降低你的心理成本',
+        '发在群里而不是私聊，是让「有人会」的概率最大化'
+      ]
+    },
+    risks:[
+      {level:'high', point:'直接回「我来」', effect:'这类需求几乎没有「很快」的，接了就是长期维护'},
+      {level:'mid', point:'公开拒绝得太硬', effect:'群里其他人会记住你不好说话，下次不找你合作'}
+    ],
+    replies:{
+      calm:[
+        {text:'爬虫我能写，但得看目标站点有没有反爬，工作量差挺多。你把具体网址和要抓的字段发我，我评估一下要多久。',
+         eff:'不拒绝也不白接，把「很快」换成「先评估」', risk:'low'}
+      ],
+      humor:[
+        {text:'会一点。但我写的爬虫有个特点：跑三天必崩，崩了还得我修。你确定要吗 😂',
+         eff:'用自嘲把预期打下去，同时留了退路', risk:'mid'}
+      ],
+      edge:[
+        {text:'这个我一般按项目算，不按「很快」算。你把需求发我，我报个工时，你觉得合适咱就干。',
+         eff:'直接拆掉「很快的」这个前提，但不针对人', risk:'mid'}
+      ],
+      hype:{
+        blocked:true,
+        reason:'这不是起哄的场合。帮他吆喝等于替别人答应，把群里其他人也架上去。'
+      }
+    }
+  }
+};
+
+/* ============================================================
+   状态
+   ============================================================ */
+const state = {
+  sid:'s1',
+  mid:null,
+  sc:null,
+  tab:'calm',
+  loading:false,
+  timer:null,
+  cache:{}
+};
+
+const $ = id => document.getElementById(id);
+
+/* ============================================================
+   渲染：会话列表
+   ============================================================ */
+function renderSide(){
+  $('slist').innerHTML = SESSIONS.map(s => `
+    <div class="sitem ${s.id===state.sid?'on':''}" data-sid="${s.id}">
+      <div class="sav" style="background:${s.avc}">${s.av}</div>
+      <div class="sinfo">
+        <div class="sname">${s.name}</div>
+        <div class="sprev">${s.prev}</div>
+      </div>
+      <div class="smeta">${s.time}</div>
+    </div>`).join('');
+
+  [...document.querySelectorAll('.sitem')].forEach(el => {
+    el.onclick = () => {
+      state.sid = el.dataset.sid;
+      state.mid = null;
+      closeDrawer();
+      renderSide();
+      renderChat();
+    };
+  });
+}
+
+/* ============================================================
+   渲染：聊天区
+   ============================================================ */
+function renderChat(){
+  const s = SESSIONS.find(x => x.id === state.sid);
+  $('chatName').textContent = s.name;
+  $('chatTag').textContent = s.tag;
+
+  let html = '';
+  s.msgs.forEach(m => {
+    const hasRef = !!m.sc;
+    if (m.d) html += '<div class="day"><span>' + m.d + '</span></div>';
+    html += `
+      <div class="msg ${m.self?'self':''}">
+        <div class="mav" style="background:${m.avc}">${m.av}</div>
+        <div class="mid">
+          ${hasRef ? `<button class="refbtn" data-mid="${m.id}">参考</button>` : ''}
+          <div class="bubble">${m.text}</div>
+        </div>
+      </div>`;
+  });
+  $('chat').innerHTML = html;
+
+  [...document.querySelectorAll('.refbtn')].forEach(b => {
+    b.onclick = e => {
+      e.stopPropagation();
+      openDrawer(b.dataset.mid);
+    };
+  });
+  $('chat').scrollTop = $('chat').scrollHeight;
+}
+
+/* ============================================================
+   抽屉
+   ============================================================ */
+function openDrawer(mid){
+  const s = SESSIONS.find(x => x.id === state.sid);
+  const m = s.msgs.find(x => x.id === mid);
+  if (!m || !m.sc) return;
+
+  state.mid = mid;
+  state.sc = m.sc;
+  state.tab = 'calm';
+  $('drawer').classList.add('open');
+  $('hint').classList.add('off');
+  $('dSub').textContent = SCENARIOS[m.sc].sub;
+  renderParams();
+  loadContent();
+}
+
+function closeDrawer(){
+  $('drawer').classList.remove('open');
+  state.mid = null;
+  state.sc = null;
+}
+
+function renderParams(){
+  const sc = SCENARIOS[state.sc];
+  const rel = sc.relation, intent = sc.intent, ctx = sc.ctx;
+
+  $('params').innerHTML = `
+    <div class="prow">
+      <span class="plabel">关系</span>
+      <select class="psel" id="pRel">
+        ${['自动','客户','上级','下属','同事','朋友','长辈','陌生人','群友']
+          .map(v=>`<option ${v===rel?'selected':''}>${v}</option>`).join('')}
+      </select>
+      <span class="pdiv"></span>
+      <span class="plabel">我想达成</span>
+      <select class="psel" id="pIntent">
+        ${['自动推断','答应','拒绝','拖延','要东西','道歉','只是接话','说明成本']
+          .map(v=>`<option ${v===intent?'selected':''}>${v}</option>`).join('')}
+      </select>
+      <span class="pdiv"></span>
+      <span class="plabel">上下文</span>
+      <select class="psel" id="pCtx">
+        ${['5','10','20','30'].map(v=>`<option ${v===ctx?'selected':''}>${v} 条</option>`).join('')}
+      </select>
+    </div>
+    <div class="prow" style="margin-top:9px">
+      <span class="plabel">风格</span>
+      ${STYLES.map(st => `
+        <button class="sty ${sc.styles[st.key]?'on':''}" data-style="${st.key}">${st.name}</button>
+      `).join('')}
+    </div>`;
+
+  $('pRel').onchange = () => regen('关系已调整，重新生成');
+  $('pIntent').onchange = () => regen('意图已调整，重新生成');
+  $('pCtx').onchange = () => regen('上下文已调整，重新生成');
+  [...$('params').querySelectorAll('.sty')].forEach(b => {
+    b.onclick = () => {
+      const k = b.dataset.style;
+      const on = b.classList.toggle('on');
+      SCENARIOS[state.sc].styles[k] = on;
+      if (!on && state.tab === k) state.tab = firstEnabled();
+      renderTabs();
+      renderCandidates();
+    };
+  });
+}
+
+function firstEnabled(){
+  const st = SCENARIOS[state.sc].styles;
+  return STYLES.find(x => st[x.key])?.key || 'calm';
+}
+
+/* 内容加载（骨架 → 正文） */
+function loadContent(){
+  const key = state.mid;
+  if (state.cache[key]){
+    renderContent(true);
+    return;
+  }
+  state.loading = true;
+  $('dBody').innerHTML = `
+    <div class="an-sec">
+      <div class="sk sk-line" style="width:64px;height:9px"></div>
+      <div class="sk sk-line" style="width:100%"></div>
+      <div class="sk sk-line" style="width:94%"></div>
+      <div class="sk sk-line" style="width:78%;margin-bottom:18px"></div>
+      <div class="sk sk-line" style="width:52px;height:9px"></div>
+      <div class="sk sk-card"></div>
+      <div class="sk sk-card"></div>
+    </div>`;
+  clearTimeout(state.timer);
+  state.timer = setTimeout(() => {
+    state.cache[key] = true;
+    state.loading = false;
+    renderContent(false);
+  }, 620);
+}
+
+function regen(msg){
+  state.cache = {};
+  toast(msg);
+  loadContent();
+}
+
+/* ============================================================
+   渲染：分析 + 候选
+   ============================================================ */
+function renderContent(fromCache){
+  const sc = SCENARIOS[state.sc];
+  state.tab = state.tab && sc.styles[state.tab] ? state.tab : firstEnabled();
+
+  $('dBody').innerHTML = `
+    ${fromCache ? '<div style="font-size:11.5px;color:var(--text-3);margin:-4px 0 10px">已命中缓存 · 0ms</div>' : ''}
+    <div class="an-sec">
+      <div class="an-title">局面判断</div>
+      <p class="verdict">${sc.read.verdict}</p>
+    </div>
+
+    <div class="an-sec">
+      <div class="an-title">拆解</div>
+      <dl style="margin:0">
+        <div class="kv"><dt>字面</dt><dd>${sc.read.literal}</dd></div>
+        <div class="kv"><dt>意图</dt><dd>${sc.read.intent}</dd></div>
+        <div class="kv"><dt>情绪</dt><dd>
+          <span class="emo">
+            <b>${sc.read.emotion.label}</b>
+            <span class="dots">${[1,2,3].map(i=>`<i class="dot ${i<=sc.read.emotion.level?'on':''}"></i>`).join('')}</span>
+            <span class="cue">依据 ${sc.read.emotion.cue}</span>
+          </span>
+        </dd></div>
+        <div class="kv"><dt>潜台词</dt><dd>
+          <ul class="sub-list">${sc.read.subtext.map(x=>`<li>${x}</li>`).join('')}</ul>
+        </dd></div>
+      </dl>
+    </div>
+
+    <div class="risk-card">
+      <div class="rt">风险提示</div>
+      ${sc.risks.map(r=>`
+        <div class="risk-item"><b>${r.point}</b><span class="arrow">→</span><span class="after">${r.effect}</span></div>
+      `).join('')}
+    </div>
+
+    <div class="an-title" style="margin-bottom:8px">回复候选</div>
+    <div class="tabs" id="tabs"></div>
+    <div id="cands"></div>
+    <div style="height:12px"></div>`;
+
+  renderTabs();
+  renderCandidates();
+}
+
+function renderTabs(){
+  const sc = SCENARIOS[state.sc];
+  const on = STYLES.filter(s => sc.styles[s.key]);
+  $('tabs').innerHTML = on.map(s => {
+    const blocked = !!(sc.replies[s.key] && sc.replies[s.key].blocked);
+    const why = blocked ? (sc.replies[s.key].reason || '该场景不适合这个风格') : '';
+    return `<button class="tab ${s.key===state.tab?'on':''} ${blocked?'blocked':''}"
+      data-tab="${s.key}" title="${why}">${s.name}</button>`;
+  }).join('');
+  [...$('tabs').querySelectorAll('.tab')].forEach(b => {
+    b.onclick = () => { state.tab = b.dataset.tab; renderTabs(); renderCandidates(); };
+  });
+}
+
+function renderCandidates(){
+  const sc = SCENARIOS[state.sc];
+  const data = sc.replies[state.tab];
+  const box = $('cands');
+  if (!box) return;
+
+  if (!data){
+    box.innerHTML = `<div class="blk"><div class="blk-ico">—</div><div class="blk-t">该风格未生成</div>
+      <div class="blk-d">这个场景下没有合适的说法。</div></div>`;
+    return;
+  }
+
+  if (data.blocked){
+    box.innerHTML = `
+      <div class="blk">
+        <div class="blk-ico">!</div>
+        <div class="blk-t">这一种没有生成</div>
+        <div class="blk-d">${data.reason}</div>
+      </div>`;
+    return;
+  }
+
+  box.innerHTML = data.map((c,i) => `
+    <div class="cand">
+      <p class="cand-text">${fillize(c.text)}</p>
+      <div class="cand-meta">
+        <span class="eff">${c.eff}</span>
+        <span class="badge ${c.risk}">风险${c.risk==='low'?'低':c.risk==='mid'?'中':'高'}</span>
+      </div>
+      <div class="cand-ops">
+        <button data-act="short">再短点</button>
+        <button data-act="soft">再软点</button>
+        <button data-act="bad" class="bad">不合适</button>
+        <button data-act="copy" class="copy" data-i="${i}">复制</button>
+      </div>
+    </div>`).join('');
+
+  [...box.querySelectorAll('.cand-ops button')].forEach(b => {
+    b.onclick = () => {
+      const act = b.dataset.act;
+      if (act === 'copy'){
+        const txt = data[+b.dataset.i].text;
+        copyText(txt);
+        const n = (txt.match(/\[待填[:：][^\]]*\]/g) || []).length;
+        toast(n ? `已复制 · 还有 ${n} 处待填，别忘了改` : '已复制，去微信粘贴');
+      } else if (act === 'bad'){
+        toast('已记录，这条不会再出现');
+      } else if (act === 'short'){
+        toast('按更长/更短的偏好重新生成');
+      } else if (act === 'soft'){
+        toast('语气调软一档，重新生成');
+      }
+    };
+  });
+}
+
+/* 把 [待填:xxx] 渲染成高亮 */
+function fillize(t){
+  return t.replace(/\[待填[:：]([^\]]+)\]/g, (m, p) => `<span class="fill">${p.trim()}</span>`);
+}
+
+/* ============================================================
+   工具
+   ============================================================ */
+function copyText(t){
+  const plain = t.replace(/\[待填[:：]\s*([^\]]+)\]/g, '[$1]');
+  if (navigator.clipboard && window.isSecureContext){
+    navigator.clipboard.writeText(plain).catch(()=>fallbackCopy(plain));
+  } else {
+    fallbackCopy(plain);
+  }
+}
+function fallbackCopy(t){
+  const ta = document.createElement('textarea');
+  ta.value = t; ta.style.position = 'fixed'; ta.style.opacity = '0';
+  document.body.appendChild(ta); ta.select();
+  try { document.execCommand('copy'); } catch(e){}
+  document.body.removeChild(ta);
+}
+
+let toastTimer = null;
+function toast(msg){
+  const el = $('toast');
+  el.textContent = msg;
+  el.classList.add('on');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('on'), 2200);
+}
+
+/* ============================================================
+   事件绑定
+   ============================================================ */
+$('dClose').onclick = closeDrawer;
+$('dRefresh').onclick = () => { state.cache = {}; toast('换一批：只重跑当前风格，省 token'); loadContent(); };
+$('hintX').onclick = () => $('hint').classList.add('off');
+$('btnSituation').onclick = () => toast('看局势 · P1 功能，本原型未实现');
+$('btnExport').onclick = () => toast('导出为已有功能，与本需求无关');
+
+document.addEventListener('keydown', e => {
+  if (e.key === 'Escape') closeDrawer();
+});
+
+/* 启动 */
+renderSide();
+renderChat();
+setTimeout(() => $('hint').classList.remove('off'), 400);
+</script>
+</body>
+</html>
