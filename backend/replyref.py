@@ -1,0 +1,170 @@
+# -*- coding: utf-8 -*-
+"""回复参考：判断局面 + 给一条能直接发出去的回复。
+
+和「总结」的区别：总结压缩过去，这里决定下一句。所以提示词里有三件事必须
+写死，否则模型会退化成普通的 AI 写话：
+
+1. **只给一条**。给四条候选等于把选择成本推给用户；用户要的是"先给我一个，
+   不行我再调方向"。
+2. **事实留空**。时间、金额、承诺、结论一律 `[待填:xxx]`，复制时提醒。
+   编一个具体时间发出去，比不回复更糟。
+3. **强度跟着标签走**。"怼一点"对客户是拿事实澄清，对妈妈是亲昵地拆穿，
+   对朋友群是互损。方向是意图，强度由关系定。
+"""
+import json
+import re
+import time
+
+# 方向 → 追加给模型的一句话。key 必须和前端一致。
+DIRS = {
+    "base":   "常规回复：把话接住，给个明确态度即可",
+    "short":  "更短：压到 1~2 句，但不能砍掉关键信息（时间、交付物、结论）",
+    "polite": "更客气：先接住情绪再给动作，加敬语；姿态低但不卑微，不许认没做过的事",
+    "humor":  "更幽默：自嘲或荒诞，落点在事情上；不拿对方的特征开玩笑；对方在气头上就别硬开玩笑",
+    "edge":   "更直接：用事实反打或逻辑反问；攻击观点不攻击人，不翻旧账，不给人贴标签",
+}
+
+# 内置标签的语气策略。用户自定义的标签走 _tag_hint 的兜底分支。
+TAG_HINTS = {
+    "客户": "对外客户。要敬语、不承诺、不开玩笑，称呼用「您」",
+    "工作": "工作关系。简洁、去情绪，可以轻度幽默但不能油腻",
+    "朋友": "朋友。可以自嘲、可以互损，口语化，别端着",
+    "亲人": "亲人。直给确定性，越口语越好，不用客套",
+    "家人": "家人。同亲人：直给确定性，口语化",
+    "陌生人": "陌生人。极简，只回必需的信息，不要寒暄",
+}
+
+
+def _tag_hint(tag: str) -> str:
+    t = (tag or "").strip()
+    if not t:
+        return "还没打标签。按中性、稳妥的职场语气处理"
+    if t in TAG_HINTS:
+        return TAG_HINTS[t]
+    # 自定义标签（比如「物业」「供应商」）猜不出语义，就把词本身交给模型
+    return f"用户自定义的关系：「{t}」，按这个词理解双方的距离和语气"
+
+
+def _when(seq) -> str:
+    try:
+        ms = int(seq)
+    except (TypeError, ValueError):
+        return ""
+    if ms <= 0:
+        return ""
+    return time.strftime("%m-%d %H:%M", time.localtime(ms / 1000))
+
+
+def _line(item: dict) -> str:
+    """一条消息压成一行：时间 谁：内容。"""
+    when = _when(item.get("seq"))
+    who = "我" if item.get("isSelf") else ((item.get("sender") or {}).get("name") or "?")
+    text = (item.get("text") or "").strip()
+    if not text:
+        kind = item.get("kind") or ""
+        text = f"[{kind}]" if kind else "[非文本]"
+    # 换行会把一条消息拆成多行，模型容易当成两个人说的
+    text = " ".join(text.split())
+    if len(text) > 300:
+        text = text[:300] + "…"
+    return f"[{when}] {who}：{text}"
+
+
+def target_of(items: list[dict]) -> dict | None:
+    """要回的那条 = 最后一条不是自己发的消息。
+
+    最新一条是自己发的时，回它没有意义（等于自言自语），往前找一条对方的。
+    """
+    for it in reversed(items):
+        if not it.get("isSelf"):
+            return it
+    return None
+
+
+def build_prompt(session_name: str, items: list[dict], tag: str,
+                 dir_key: str = "base", seed: int = 0) -> str:
+    """拼提示词。结构固定，方便模型对齐，也方便出问题时逐段排查。"""
+    target = target_of(items)
+    who = ((target or {}).get("sender") or {}).get("name") or "对方"
+    lines = "\n".join(_line(m) for m in items)
+    hint = DIRS.get(dir_key) or DIRS["base"]
+    seed_hint = ""
+    if seed:
+        seed_hint = ("\n这是第 " + str(seed + 1) + " 次改稿：换一种说法，"
+                     "开头和句式都要和上一版不同，别套同一个模板。\n")
+
+    return (
+        "你是微信聊天里的措辞助手。下面是一段聊天记录，最后一条是对方刚发来、需要回的那条。\n"
+        "你的任务：判断现在是什么局面，然后给出**一条**可以直接发出去的回复。\n\n"
+        f"会话：{session_name}\n"
+        f"要回的人是：{who}\n"
+        f"我给这个会话打的标签：{tag or '（未标注）'}\n"
+        f"标签含义：{_tag_hint(tag)}\n"
+        f"{seed_hint}\n"
+        "【聊天记录】\n"
+        f"{lines}\n\n"
+        "严格按这个 JSON 输出，不要 markdown 代码块，不要多余的字：\n"
+        "{\n"
+        '  "verdict": "3 句以内说清现在是什么局面。必须引用记录里的具体词，'
+        '不要写「对方可能在表达某种情绪」这种空话",\n'
+        '  "need": "对方真正想要什么，一句话",\n'
+        '  "mood": [{"t": "10-01 16:20", "label": "催"}],\n'
+        '  "subtext": ["最多两条潜台词，没有就给空数组"],\n'
+        '  "reply": {"text": "可以直接发出去的中文回复", "effect": "这句发出去会发生什么，一句话"}\n'
+        "}\n\n"
+        "硬性要求：\n"
+        "1. reply 只能有一条，不要给多个方案，不要编号，不要加解释\n"
+        "2. 时间 / 金额 / 承诺 / 结论这类具体事实，一律写成 [待填:说明]，不要编\n"
+        f"3. 方向：{hint}\n"
+        "4. 群聊里 reply 开头带 @对方名字；单聊不用带\n"
+        "5. 不写「我确认过」「数据显示」这类替用户背书的话\n"
+        "6. 不评价对方人品，只说事\n"
+        "7. mood 给 2~4 段，按时间从早到晚，最后一段是现在的状态\n"
+    )
+
+
+_FENCE = re.compile(r"^```(?:json)?\s*|\s*```$", re.I)
+
+
+def parse(text: str) -> dict:
+    """从模型返回里抠出 JSON。
+
+    不开 response_format（那家服务商开了会把参数当内容返回，见 ai.call_model
+    的注释），所以这里得容忍几种走形：代码块包裹、前后多一句客套话。
+    """
+    raw = (text or "").strip()
+    raw = _FENCE.sub("", raw).strip()
+    if not raw.startswith("{"):
+        i, j = raw.find("{"), raw.rfind("}")
+        if i < 0 or j <= i:
+            raise ValueError("模型没有返回 JSON")
+        raw = raw[i:j + 1]
+    try:
+        obj = json.loads(raw)
+    except ValueError:
+        raise ValueError("模型返回的 JSON 解析失败") from None
+    if not isinstance(obj, dict):
+        raise ValueError("模型返回的不是对象")
+
+    reply = obj.get("reply")
+    if isinstance(reply, str):
+        reply = {"text": reply, "effect": ""}
+    if not isinstance(reply, dict) or not str(reply.get("text") or "").strip():
+        raise ValueError("模型没有给出回复内容")
+
+    def _s(v, n=400):
+        return str(v or "").strip()[:n]
+
+    mood = []
+    for m in (obj.get("mood") or [])[:4]:
+        if isinstance(m, dict) and str(m.get("label") or "").strip():
+            mood.append({"t": _s(m.get("t"), 20), "label": _s(m.get("label"), 12)})
+    sub = [_s(x, 120) for x in (obj.get("subtext") or [])[:2] if str(x or "").strip()]
+
+    return {
+        "verdict": _s(obj.get("verdict"), 500),
+        "need": _s(obj.get("need"), 200),
+        "mood": mood,
+        "subtext": sub,
+        "reply": {"text": _s(reply.get("text"), 600), "effect": _s(reply.get("effect"), 200)},
+    }

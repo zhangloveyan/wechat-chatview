@@ -263,7 +263,7 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .ops{flex:0 0 546px;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden;min-width:340px;position:relative}
 
 .ops-head{flex:0 0 54px;display:flex;align-items:center;gap:8px;padding:0 8px 0 12px;border-bottom:1px solid var(--line)}
-.tabs{display:flex;gap:2px;background:var(--chip);padding:3px;border-radius:8px;flex:1;max-width:200px}
+.tabs{display:flex;gap:2px;background:var(--chip);padding:3px;border-radius:8px;flex:1;max-width:252px}
 .tab{flex:1;padding:7px 0;border-radius:6px;font-size:var(--fs-sm);color:var(--text-2);transition:background .12s,color .12s;text-align:center;white-space:nowrap}
 .tab.on{background:var(--panel);color:var(--text);font-weight:500;box-shadow:var(--shadow)}
 
@@ -1119,3 +1119,114 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .k-gray .lst li::before{background:var(--text-3)}
 /* 区块头与标题：Markdown 渲染的段落共用界面已有样式 */
 .md-body .blk-head{margin-bottom:10px}
+
+/* ================= 回复参考 =================
+   右栏第一个 tab。顶部一行固定（标签 / 最新时间 / 读了多少条），
+   下面是可滚动的「判断 → 拆解 → 一条回复 → 方向键」。
+   一次只给一条：四个方向常显，强度由会话标签决定，不靠藏按钮。 */
+
+.ref-pane{padding:0;gap:0;overflow:hidden}
+
+.ref-top{flex:0 0 auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+  padding:8px 12px;border-bottom:1px solid var(--line);background:var(--card)}
+.ref-tag{display:inline-flex;align-items:center;gap:3px;font-size:var(--fs-xs);font-weight:600;
+  color:var(--accent-ink);background:var(--accent-soft);border-radius:5px;padding:2px 7px;transition:background .12s}
+.ref-tag:hover{background:rgba(7,193,96,.18)}
+.ref-tag.none{color:var(--text-3);background:transparent;font-weight:500;
+  border:1px dashed var(--line-strong)}
+.ref-tag .caret{font-size:10px;opacity:.7}
+.ref-meta{font-size:var(--fs-2xs);color:var(--text-3);display:inline-flex;align-items:center;
+  gap:3px;flex-wrap:wrap}
+.ref-meta b{color:var(--text-2);font-weight:600}
+.ref-sel{font-size:var(--fs-2xs);color:var(--text-2);background:var(--card);
+  border:1px solid var(--line-strong);border-radius:5px;padding:0 2px;cursor:pointer;outline:0}
+.ref-sel:hover{border-color:var(--accent-line)}
+
+.ref-body{flex:1;min-height:0;overflow-y:auto;padding:12px 14px 18px}
+.ref-body .empty{padding:44px 10px}
+
+.ref-pane .an-title{font-size:var(--fs-2xs);color:var(--text-3);letter-spacing:.06em;
+  margin:14px 0 7px;display:flex;align-items:center;gap:8px}
+.ref-pane .an-title:first-child{margin-top:0}
+.ref-pane .an-title::after{content:"";flex:1;height:1px;background:var(--line)}
+.ref-pane .verdict{margin:0;font-size:var(--fs-sm);line-height:1.85;color:var(--text)}
+
+.ref-pane .kv{display:grid;gap:7px;margin:0}
+.ref-pane .kv>div{display:grid;grid-template-columns:58px 1fr;gap:8px;align-items:start}
+.ref-pane .kv dt{font-size:var(--fs-2xs);color:var(--text-3);padding-top:2px}
+.ref-pane .kv dd{margin:0;font-size:var(--fs-sm);line-height:1.65;color:var(--text)}
+.ref-pane .mood{display:inline-flex;align-items:center;gap:4px;flex-wrap:wrap}
+.ref-pane .mood i{font-style:normal;font-size:var(--fs-2xs);padding:1px 6px;border-radius:5px;
+  background:var(--chip);color:var(--text-2)}
+.ref-pane .mood i.cur{background:rgba(250,81,81,.12);color:#c0392b;font-weight:600}
+[data-theme="dark"] .ref-pane .mood i.cur{color:#ff8a80}
+.ref-pane .mood s{text-decoration:none;color:var(--text-3);font-size:10px}
+.ref-pane .sub-list{margin:0;padding-left:15px}
+.ref-pane .sub-list li{margin:1px 0}
+.ref-pane .dim{color:var(--text-3);font-size:var(--fs-2xs)}
+
+/* 回复卡：整块面板的视觉重点 */
+.ref-pane .answer{margin-top:14px;padding:11px 12px;border:1px solid var(--accent-line);
+  background:var(--accent-soft);border-radius:10px}
+.ref-pane .ans-head{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.ref-pane .ans-label{font-size:var(--fs-2xs);font-weight:700;color:var(--accent-ink);letter-spacing:.04em}
+.ref-pane .ans-to{font-size:var(--fs-2xs);color:var(--text-2);background:var(--card);
+  border-radius:4px;padding:0 5px;white-space:nowrap}
+.ref-pane .ans-text{margin:0;font-size:var(--fs-md);line-height:1.78;color:var(--text)}
+.ref-pane .ans-foot{display:flex;align-items:center;gap:8px;margin-top:9px;padding-top:8px;
+  border-top:1px solid var(--accent-line)}
+.ref-pane .ans-foot .eff{flex:1;font-size:var(--fs-2xs);color:var(--text-2);line-height:1.5}
+.ans-copy{flex:0 0 auto;font-size:var(--fs-xs);color:#fff;background:var(--accent);
+  border-radius:6px;padding:4px 12px;font-weight:600}
+.ans-copy:hover{filter:brightness(1.06)}
+
+/* 待填：复制前一定要看见，所以给琥珀底 + 虚线下划线 */
+.ref-pane .fill{background:rgba(255,159,10,.16);color:#a35b00;border-bottom:1px dashed #ff9f0a;
+  border-radius:3px 3px 0 0;padding:0 3px}
+[data-theme="dark"] .ref-pane .fill{color:#ffc46b}
+
+/* 方向键：紧跟卡片下方，不钉在面板底部 —— 内容短时那会脱开一大截 */
+.ref-pane .dirs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+  margin-top:14px;padding-top:10px;border-top:1px dashed var(--line)}
+.dir{font-size:var(--fs-xs);padding:4px 11px;border-radius:20px;border:1px solid var(--line-strong);
+  color:var(--text-2);background:var(--card);white-space:nowrap;transition:all .12s}
+.dir:hover{border-color:var(--accent-line);color:var(--accent-ink);background:var(--accent-soft)}
+.dir.on{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent-ink);font-weight:600}
+.dir.ghost{border-style:dashed}
+.dir-sep{width:1px;height:14px;background:var(--line-strong);margin:0 2px}
+
+/* 生成中的骨架：形状和结果一致，出结果时不会跳一下 */
+.ref-sk{display:flex;flex-direction:column;gap:8px}
+.ref-sk i{display:block;height:11px;border-radius:6px;
+  background:linear-gradient(90deg,var(--chip) 25%,var(--surface) 50%,var(--chip) 75%);
+  background-size:200% 100%;animation:refSh 1.2s infinite linear}
+.ref-sk i.card{height:88px;border-radius:10px;margin-top:6px}
+@keyframes refSh{0%{background-position:200% 0}100%{background-position:-200% 0}}
+
+/* 标签弹层：候选词 + 就地新增 */
+.tag-pop{position:fixed;z-index:90;width:218px;background:var(--card);border:1px solid var(--line-strong);
+  border-radius:10px;box-shadow:var(--shadow-pop);padding:8px}
+.tp-head{font-size:var(--fs-2xs);color:var(--text-3);padding:2px 4px 7px}
+.tp-grid{display:flex;flex-wrap:wrap;gap:5px}
+.tp-chip{font-size:var(--fs-xs);padding:3px 9px;border-radius:6px;border:1px solid var(--line-strong);
+  background:var(--card);color:var(--text-2)}
+.tp-chip:hover{border-color:var(--text-3)}
+.tp-chip.on{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent-ink);font-weight:600}
+.tp-new{display:flex;gap:5px;margin-top:8px;padding-top:8px;border-top:1px solid var(--line)}
+.tp-input{flex:1;min-width:0;height:26px;padding:0 7px;font-size:var(--fs-xs);color:var(--text);
+  background:var(--surface);border:1px solid var(--line);border-radius:6px;outline:0}
+.tp-input:focus{border-color:var(--accent-line)}
+.tp-add{flex:0 0 auto;height:26px;padding:0 9px;border-radius:6px;background:var(--accent);
+  color:#fff;font-size:var(--fs-xs);font-weight:600}
+.tp-foot{margin-top:7px;font-size:var(--fs-2xs);color:var(--text-3);line-height:1.5}
+
+/* 群配置里的标签 chip */
+.tag-grid{display:flex;flex-wrap:wrap;gap:5px}
+.tag-grid .tg{font-size:var(--fs-sm);padding:4px 10px;border-radius:6px;
+  border:1px solid var(--line-strong);background:var(--card);color:var(--text-2)}
+.tag-grid .tg:hover{border-color:var(--text-3)}
+.tag-grid .tg.on{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent-ink);font-weight:600}
+.tag-grid .tg-add{border-style:dashed;color:var(--text-3)}
+
+/* 左栏会话名后的标签，比「群」徽章更醒目一点 */
+.badge-tag.utag{color:var(--accent-ink);border-color:var(--accent-line);background:var(--accent-soft)}

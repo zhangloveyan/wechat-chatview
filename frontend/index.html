@@ -102,6 +102,7 @@
       <aside class="ops" id="ops">
         <header class="ops-head">
           <div class="tabs">
+            <button class="tab" data-tab="ref">回复参考</button>
             <button class="tab on" data-tab="pick">选择</button>
             <button class="tab" data-tab="hist">历史</button>
           </div>
@@ -112,7 +113,14 @@
           </button>
         </header>
 
-        <div class="ops-body" id="pickPane">
+        <!-- 回复参考：进来直接出结果，不用先选消息。
+             顶部一行（标签 / 最新时间 / 读了多少条）固定，下面是判断 + 一条回复 + 方向键。 -->
+        <div class="ops-body ref-pane" id="refPane" hidden>
+          <div class="ref-top" id="refTop"></div>
+          <div class="ref-body" id="refBody"></div>
+        </div>
+
+        <div class="ops-body" id="pickPane" hidden>
           <div class="time-row">
             <button class="tbtn" id="unreadBtn" data-range="unread">未读</button>
             <button class="tbtn" data-range="today">今日</button>
@@ -154,6 +162,14 @@
             <div class="cfg-title" id="cfgTitle">本群配置</div>
             <button class="cfg-reset" id="cfgReset">重置</button>
             <button class="cfg-save" id="cfgSave">保存</button>
+          </div>
+
+          <!-- 标签：一个会话一个，决定回复参考的语气强度。
+               候选词是用户自己攒的，不是固定枚举。 -->
+          <div class="cfg-sec">
+            <h5>标签 · 决定 AI 判断的关系与语气</h5>
+            <div class="tag-grid" id="cfgTags"></div>
+            <div class="ta-hint">人和群都能打标签。回复参考按它调整称呼、敬语密度、能不能开玩笑。</div>
           </div>
 
           <!-- 过滤条件：改任一项即整组固化 -->

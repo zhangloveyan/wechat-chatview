@@ -121,7 +121,9 @@ button{font-family:inherit;border:0;background:none;cursor:pointer;color:inherit
 
 /* 回复卡 */
 .answer{margin-top:14px;border:1px solid rgba(7,193,96,.26);background:rgba(7,193,96,.045);border-radius:11px;padding:12px 13px}
-.answer-label{font-size:10.5px;color:var(--accent-ink);font-weight:700;letter-spacing:.05em;margin-bottom:6px}
+.answer-label{font-size:10.5px;color:var(--accent-ink);font-weight:700;letter-spacing:.05em;margin-bottom:6px;
+  display:flex;align-items:center;gap:7px}
+.ans-to{font-size:10px;font-weight:600;color:var(--text-2);background:#fff;border-radius:4px;padding:0 5px;letter-spacing:0}
 .answer-text{margin:0;font-size:14.5px;line-height:1.72}
 .fill{background:rgba(255,159,10,.15);color:var(--amber-ink);border-bottom:1px dashed var(--amber);border-radius:4px 4px 0 0;padding:0 3px}
 .answer-foot{display:flex;align-items:center;gap:8px;margin-top:9px;padding-top:8px;border-top:1px solid rgba(7,193,96,.16)}
@@ -184,7 +186,7 @@ button{font-family:inherit;border:0;background:none;cursor:pointer;color:inherit
 
 /* 标签弹层 */
 .pop{position:fixed;z-index:80;background:#fff;border:1px solid var(--line-strong);border-radius:10px;
-  box-shadow:var(--shadow-lg);padding:6px;display:none;width:196px}
+  box-shadow:var(--shadow-lg);padding:6px;display:none;width:212px}
 .pop.on{display:block}
 .pop .pt{font-size:10.5px;color:var(--text-3);padding:4px 8px 6px}
 .pop .pgrid{display:flex;flex-wrap:wrap;gap:5px;padding:2px 4px 6px}
@@ -192,6 +194,12 @@ button{font-family:inherit;border:0;background:none;cursor:pointer;color:inherit
 .pop .pgrid button:hover{border-color:var(--text-3)}
 .pop .pgrid button.cur{border-color:rgba(61,126,204,.45);background:var(--blue-soft);color:var(--blue);font-weight:650}
 .pop .pn{border-top:1px solid var(--line);margin-top:2px;padding:6px 8px 2px;font-size:10.5px;color:var(--text-3);line-height:1.5}
+.pop .pnew{display:flex;gap:5px;margin-top:5px;padding:6px 4px 0;border-top:1px solid var(--line)}
+.pop .pnew input{flex:1;min-width:0;height:25px;padding:0 7px;font-size:11.5px;color:var(--text);
+  background:var(--surface);border:1px solid var(--line);border-radius:6px;outline:0}
+.pop .pnew input:focus{border-color:var(--accent-line)}
+.pop .pnew button{flex:0 0 auto;height:25px;padding:0 9px;border-radius:6px;background:var(--accent);
+  color:#fff;font-size:11.5px;font-weight:650}
 
 .toast{position:fixed;left:50%;bottom:34px;transform:translate(-50%,14px);background:rgba(23,24,26,.92);color:#fff;
   font-size:12.5px;padding:8px 15px;border-radius:9px;opacity:0;pointer-events:none;transition:.22s;z-index:99;max-width:80vw;line-height:1.5}
@@ -620,6 +628,9 @@ function renderBody(sc){
   const list = sc.replies[state.dir] || sc.replies.base;
   const c = list[(state.idx[state.dir] || 0) % list.length];
   const label = LABEL[state.dir] || '通用回复';
+  /* 回的是谁：群聊加 @，单聊不加 —— 群里回小周和回老陈是两种说法 */
+  const lastOther = [...session().msgs].reverse().find(m => !m.self);
+  const to = lastOther ? lastOther.sender : '';
 
   $('refBody').innerHTML = `
     <div class="an-title">局面判断</div>
@@ -635,7 +646,7 @@ function renderBody(sc){
     </dl>
 
     <div class="answer">
-      <div class="answer-label">${label}</div>
+      <div class="answer-label">${label}${to ? `<span class="ans-to">回 ${session().tag.includes('群')?'@':''}${to}</span>` : ''}</div>
       <p class="answer-text">${fillize(c.text)}</p>
       <div class="answer-foot">
         <span class="eff">效果：${c.eff}</span>
@@ -646,6 +657,7 @@ function renderBody(sc){
     <div class="dirs" id="dirs">
       <button class="dir ghost" id="againBtn">↻ 换一个</button>
       <span class="dir-sep"></span>
+      <button class="dir ${state.dir==='base'?'on':''}" data-d="base">通用</button>
       ${DIRS.map(d => `<button class="dir ${state.dir===d.key?'on':''}" data-d="${d.key}">${d.name}</button>`).join('')}
     </div>`;
 
@@ -671,6 +683,8 @@ function bindDirs(){
       const d = b.dataset.d;
       if (d === state.dir || state.loading) return;
       state.dir = d;
+      // 「通用」是首屏那条，本来就存在，回去不该再等一次
+      if (d === 'base') { renderRef(); return; }
       if (state.cache[d]) { renderRef(); return; }
       state.loading = true;
       renderRef();
@@ -714,13 +728,14 @@ function openTagPop(){
   const pop = $('pop');
   const rect = $('tagBtn').getBoundingClientRect();
   const cur = state.tags[state.sid];
-  pop.innerHTML = `<div class="pt">这个会话的标签</div>
+  pop.innerHTML = `<div class="pt">这个会话算哪一类</div>
     <div class="pgrid">${TAGS.map(t => `<button data-tag="${t}" class="${t===cur?'cur':''}">${t}</button>`).join('')}</div>
+    <div class="pnew"><input id="newTag" placeholder="加一个，如 物业" maxlength="10"><button id="addTag">添加</button></div>
     <div class="pn">标签存在群配置里，AI 按它判断关系和语气</div>`;
   pop.style.left = Math.min(rect.left, innerWidth - 210) + 'px';
   pop.style.top = (rect.bottom + 5) + 'px';
   pop.classList.add('on');
-  [...pop.querySelectorAll('button')].forEach(b => {
+  [...pop.querySelectorAll('button[data-tag]')].forEach(b => {
     b.onclick = () => {
       state.tags[state.sid] = b.dataset.tag;
       pop.classList.remove('on');
@@ -729,6 +744,18 @@ function openTagPop(){
       regenerate('标签 → ' + b.dataset.tag + ' · 已写入群配置，重新生成');
     };
   });
+  // 候选词是用户自己攒的，不是六选一
+  const ni = pop.querySelector('#newTag');
+  pop.querySelector('#addTag').onclick = () => {
+    const v = (ni.value || '').trim();
+    if (!v) { ni.focus(); return; }
+    if (!TAGS.includes(v)) TAGS.push(v);
+    state.tags[state.sid] = v;
+    pop.classList.remove('on');
+    renderSide(); renderChat();
+    regenerate('新标签「' + v + '」已加入候选，并写进本群配置');
+  };
+  ni.onkeydown = e => { if (e.key === 'Enter') pop.querySelector('#addTag').click(); };
 }
 document.addEventListener('click', e => {
   if (!e.target.closest('#pop') && !e.target.closest('#tagBtn')) $('pop').classList.remove('on');

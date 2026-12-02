@@ -23,6 +23,7 @@
         "wordList": ["限时", "扫码"],
         "promptId": "filter",     # 提示词：存 id，不存正文
         "modelId": "m_1",         # 模型：存 id
+        "tag": "客户",            # 标签：用户对这个群的定义，回复参考按它定语气
         "schedOn": false,         # 定时开关：每群独立，不参与固化
         "schedTime": "23:30",
         "schedRange": "当天 00:00 至今"
@@ -41,7 +42,7 @@ CONFIG_PATH = HERE.parent / "config" / "group_config.json"
 # 固化时一起存的过滤条件字段
 FILTER_KEYS = ("sys", "noise", "words", "non", "wordList")
 # 所有可能出现在群配置里的键（用于校验）
-ALL_KEYS = FILTER_KEYS + ("promptId", "modelId", "schedOn", "schedTime", "schedRange")
+ALL_KEYS = FILTER_KEYS + ("promptId", "modelId", "tag", "schedOn", "schedTime", "schedRange")
 
 
 def load_all() -> dict:
@@ -120,6 +121,8 @@ def effective(sid: str, global_cfg: dict, default_prompt_id: str = "",
         "wordList": list(g.get("wordList") or []),
         "promptId": default_prompt_id,
         "modelId": default_model_id,
+        # 标签没有全局默认值：没打就是没打，回复参考按中性语气处理
+        "tag": "",
         "schedOn": False,
         "schedTime": g.get("schedTime", "23:30"),
         "schedRange": g.get("schedRange", "当天 00:00 至今"),

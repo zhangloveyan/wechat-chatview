@@ -41,7 +41,9 @@ import globalcfg
 import groupcfg
 import models
 import prompts as prompts_store
+import replyref
 import store
+import tags
 from logging_setup import Logger, RequestLogger
 from sync import CACHE, KEYS_PATH, Syncer, default_source
 ROOT = Path(__file__).resolve().parent.parent
@@ -1812,6 +1814,12 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
     def sessions(all: bool = False):
         """默认只返回"群 + 通讯录里的人"；?all=1 看全量（含公众号、群中陌生人）。"""
         items = viewer.session_list(include_all=all)
+        # 顺带把用户打的标签带上：左栏一眼看出这是客户还是家里人，不用点进去确认
+        saved = groupcfg.load_all()
+        for it in items:
+            own = saved.get(it.get("id"))
+            if isinstance(own, dict) and own.get("tag"):
+                it["tag"] = own["tag"]
         return JSONResponse({"self": {"username": viewer.account, "name": viewer.self_name,
                                       "avatar": viewer.account in viewer.avatar_users},
                              "sessions": items,
@@ -1945,6 +1953,111 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         ok = groupcfg.reset(sid)
         store.delete_task(store.group_task_id(sid))   # 回到跟随全局 = 没有定时
         return JSONResponse({"sid": sid, "reset": ok}, headers=PRIVATE_HEADERS)
+
+    # ---------- 回复参考 ----------
+    @app.get("/api/tags")
+    def tags_get():
+        """标签候选词。不是固定枚举 —— 用户加过的都在这里。"""
+        return JSONResponse({"items": tags.load()}, headers=PRIVATE_HEADERS)
+
+    @app.post("/api/tags")
+    def tags_add(payload: dict):
+        """加一个自定义标签。重名不报错，直接回现有列表。"""
+        try:
+            return JSONResponse({"items": tags.add((payload or {}).get("name", ""))},
+                                headers=PRIVATE_HEADERS)
+        except ValueError as exc:
+            raise HTTPException(400, str(exc)) from None
+
+    @app.post("/api/tags/delete")
+    def tags_delete(payload: dict):
+        """从候选里去掉一个词。已打了这个词的会话不受影响。"""
+        return JSONResponse({"items": tags.remove((payload or {}).get("name", ""))},
+                            headers=PRIVATE_HEADERS)
+
+    @app.post("/api/session-tag")
+    def session_tag(payload: dict):
+        """给某个会话打标签。写进 group_config.json 的 tag 字段。"""
+        sid = (payload or {}).get("session")
+        if not isinstance(sid, str) or not sid:
+            raise HTTPException(400, "缺少 session")
+        tag = (payload or {}).get("tag")
+        tag = tag.strip() if isinstance(tag, str) else ""
+        try:
+            groupcfg.save(sid, {"tag": tag})
+        except OSError as exc:
+            raise HTTPException(500, f"写入失败：{exc}") from None
+        return JSONResponse({"session": sid, "tag": tag}, headers=PRIVATE_HEADERS)
+
+    @app.post("/api/reply-ref")
+    def reply_ref(payload: dict):
+        """判断局面 + 给一条回复。
+
+        上下文在后端取：前端只加载了可视范围（30 条），拿它拼 50 条会静默
+        少一半，而"情绪走势"恰恰需要跨天的那几条才能看出来。
+        """
+        p = payload or {}
+        sid = p.get("session")
+        if not isinstance(sid, str) or not sid:
+            raise HTTPException(400, "缺少 session")
+        try:
+            ctx = int(p.get("ctx") or 50)
+        except (TypeError, ValueError):
+            ctx = 50
+        ctx = max(10, min(100, ctx))
+        dir_key = p.get("dir") if p.get("dir") in replyref.DIRS else "base"
+        try:
+            seed = max(0, min(9, int(p.get("seed") or 0)))
+        except (TypeError, ValueError):
+            seed = 0
+
+        # 多取几条再截断：最后几条可能全是自己发的，要往前找对方的
+        got = viewer.messages(sid, None, min(100, ctx + 10))
+        items = got.get("items") or []
+        if not replyref.target_of(items):
+            return JSONResponse({"empty": True, "total": got.get("total", 0)},
+                                headers=PRIVATE_HEADERS)
+        items = items[-ctx:]
+
+        g = globalcfg.load()
+        eff = groupcfg.effective(sid, g,
+                                 g.get("promptId") or prompts_store.list_all(ai.BUILTIN_PROMPTS).get("selected", ""),
+                                 g.get("modelId") or models.load_all().get("selected", ""))
+        tag = (p.get("tag") if isinstance(p.get("tag"), str) else "") or eff.get("tag") or ""
+        name = viewer.sessions.get(sid, {}).get("name") or sid
+        prompt = replyref.build_prompt(name, items, tag, dir_key, seed)
+
+        try:
+            out = ai.call_model(prompt, cfg=model_cfg(eff.get("modelId") or ""),
+                                json_mode=True)
+        except ai.AIError as exc:
+            log.warn(f"[ref] 失败 {exc.code}: {exc.message}")
+            return JSONResponse({"error": exc.code, "message": exc.message},
+                                status_code=exc.status, headers=PRIVATE_HEADERS)
+
+        try:
+            data = replyref.parse(out["text"])
+        except ValueError as exc:
+            log.warn(f"[ref] 解析失败：{exc}")
+            return JSONResponse({"error": "bad_json", "message": str(exc)},
+                                status_code=502, headers=PRIVATE_HEADERS)
+
+        target = replyref.target_of(items) or {}
+        data.update({
+            "to": {
+                "name": ((target.get("sender") or {}).get("name") or ""),
+                "time": replyref._when(target.get("seq")),
+                "group": viewer.sessions.get(sid, {}).get("type") == "room",
+            },
+            "tag": tag,
+            "ctx": len(items),
+            "total": got.get("total", 0),
+            "model": out["model"],
+            "ms": out["ms"],
+        })
+        log(f"[ref] {name} dir={dir_key} seed={seed} {out['model']} {out['ms']}ms "
+            f"in={out['usage'].get('prompt_tokens', '?')} out={out['usage'].get('completion_tokens', '?')}")
+        return JSONResponse(data, headers=PRIVATE_HEADERS)
 
     # ---------- 模型库 ----------
     @app.get("/api/models")
