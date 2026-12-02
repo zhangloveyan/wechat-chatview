@@ -1489,14 +1489,17 @@
      进 tab 不发请求 —— 用户点「生成」才花钱。
      换一个 / 换方向只重写回复，上面的判断和拆解一动不动。 */
 
+  /* 五个方向是一条梯度：哄一下 → 先稳住 → 高情商 → 通用 → 怼死人。
+     删掉了「短一点」（所有回复都被字数限制压着，没有增量）和「客气点」
+     （功能被高情商覆盖，还容易滑向卑微）。 */
   var REF_DIRS = [
-    { key: "short",  name: "短一点" },
-    { key: "polite", name: "客气点" },
     { key: "eq",     name: "高情商" },
-    { key: "edge",   name: "怼一点" }
+    { key: "edge",   name: "怼死人" },
+    { key: "hold",   name: "先稳住" },
+    { key: "soothe", name: "哄一下" }
   ];
   /* 卡片左上角的标签。不能拿按钮名去拼，否则会拼出「短一版」这种话 */
-  var REF_LABEL = { base: "通用回复", short: "精简版", polite: "客气版", eq: "高情商版", edge: "直说版" };
+  var REF_LABEL = { base: "通用回复", eq: "高情商", edge: "怼死人", hold: "先稳住", soothe: "哄一下" };
 
   async function refFetch(path, body) {
     var resp = await fetch(path, {
@@ -1587,7 +1590,8 @@
       if (R.data || R.loading || R.partLoading) return;
       if (!d || !d.has) return;
       var cands = (d.cands && typeof d.cands === "object") ? d.cands : {};
-      var dir = (typeof d.dir === "string" && cands[d.dir]) ? d.dir : "base";
+      // 旧版本存的 short / polite 已经没有按钮了，恢复时回落通用，别让方向键悬空
+      var dir = (typeof d.dir === "string" && REF_LABEL[d.dir] && cands[d.dir]) ? d.dir : "base";
       var arr = Array.isArray(cands[dir]) ? cands[dir] : [];
       if (!arr.length) return;
       var sel = Math.min(Math.max(0, Number(d.sel) || 0), arr.length - 1);
