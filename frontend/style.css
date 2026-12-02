@@ -1200,6 +1200,12 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .ans-copy:hover{filter:brightness(1.06)}
 .ans-copy:disabled{opacity:.45;cursor:not-allowed;filter:none}
 
+/* 恢复出来的旧结果：不自动清，只提示一下 */
+.ref-stale{margin-bottom:12px;padding:7px 10px;border-radius:7px;font-size:var(--fs-2xs);
+  line-height:1.6;background:rgba(255,159,10,.12);color:#a35b00;
+  border:1px solid rgba(255,159,10,.28)}
+[data-theme="dark"] .ref-stale{color:#ffc46b}
+
 /* 待填：复制前一定要看见，所以给琥珀底 + 虚线下划线 */
 .ref-pane .fill{background:rgba(255,159,10,.16);color:#a35b00;border-bottom:1px dashed #ff9f0a;
   border-radius:3px 3px 0 0;padding:0 3px}
@@ -1223,8 +1229,9 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .dir:disabled:hover{border-color:var(--line-strong);color:var(--text-2);background:var(--card)}
 .dir-sep{width:1px;height:14px;background:var(--line-strong);margin:0 2px}
 
-/* 已生成的候选：一条一行，点哪条切哪条。只留一行字，不展开 —— 全文在上面卡里 */
-.cands{margin-top:12px;padding-top:8px;border-top:1px dashed var(--line)}
+/* 已生成的候选：一条一行，点哪条切哪条。只留一行字，不展开 —— 全文在上面卡里。
+   位置在操作区下方，所以不再画分隔线，靠间距区分 */
+.cands{margin-top:10px}
 .cands-h{font-size:var(--fs-2xs);color:var(--text-3);margin-bottom:5px}
 .cand{display:flex;align-items:baseline;gap:7px;width:100%;text-align:left;padding:5px 8px;
   border-radius:6px;border:1px solid transparent;background:none;color:var(--text-2);

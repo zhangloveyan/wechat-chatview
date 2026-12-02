@@ -41,6 +41,7 @@ import globalcfg
 import groupcfg
 import models
 import prompts as prompts_store
+import refstore
 import replyref
 import store
 import tags
@@ -2080,6 +2081,37 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         log(f"[ref] {name} part={part} dir={dir_key} seed={seed} {out['model']} {out['ms']}ms "
             f"in={out['usage'].get('prompt_tokens', '?')} out={out['usage'].get('completion_tokens', '?')}")
         return JSONResponse(data, headers=PRIVATE_HEADERS)
+
+    # ---------- 回复参考的落盘 ----------
+    @app.get("/api/ref-state")
+    def ref_state(sid: str = ""):
+        """上次生成的那份参考。切会话、刷新页面都靠它恢复，不然一切换就没了。"""
+        rec = refstore.get(sid)
+        if not rec:
+            return JSONResponse({"has": False}, headers=PRIVATE_HEADERS)
+        out = {"has": True}
+        out.update(rec)
+        return JSONResponse(out, headers=PRIVATE_HEADERS)
+
+    @app.post("/api/ref-state")
+    def ref_state_save(payload: dict):
+        p = payload or {}
+        sid = p.get("sid")
+        if not isinstance(sid, str) or not sid:
+            raise HTTPException(400, "缺少 sid")
+        rec = refstore.save(sid, p)
+        if not rec:
+            raise HTTPException(400, "没有可保存的内容")
+        return JSONResponse({"ok": True, "ts": rec["ts"]}, headers=PRIVATE_HEADERS)
+
+    @app.post("/api/ref-state/clear")
+    def ref_state_clear(payload: dict):
+        """参数变了（上下文条数、标签、模型）旧结果就不成立，连盘上那份一起清掉。"""
+        p = payload or {}
+        sid = p.get("sid")
+        if isinstance(sid, str) and sid:
+            refstore.clear(sid)
+        return JSONResponse({"ok": True}, headers=PRIVATE_HEADERS)
 
     # ---------- 模型库 ----------
     @app.get("/api/models")

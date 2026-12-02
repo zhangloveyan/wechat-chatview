@@ -36,7 +36,9 @@
     tab: "pick",
     // 回复参考：结构常驻，生成过一次才发请求。
     // cands 是「每个方向已经生成过的那些条」，换一个就往里追加，一屏内可自由回看。
+    // ts/total 会一起落到后端（/api/ref-state），切会话、刷新回来靠它恢复
     ref: { sid: null, data: null, dir: "base", sel: 0, ctx: 50, cands: {},
+           ts: 0, total: 0, stateLoading: false,
            loading: false, partLoading: false, fresh: false, error: null, empty: false },
     ptab: "all",
     detail: null,
@@ -1524,6 +1526,8 @@
     R.cands = {};         // 方向 -> [已生成的回复...]，点哪条切哪条
     R.dir = "base";
     R.sel = 0;
+    R.ts = 0;             // 这批判断是什么时候生成的
+    R.total = 0;          // 生成时这个会话有多少条，用来判断之后有没有新消息
     R.error = null;
     R.empty = false;
     R.loading = false;
@@ -1536,6 +1540,112 @@
     var R = st.ref;
     if (!R.cands[dir]) R.cands[dir] = [];
     return R.cands[dir];
+  }
+
+  function fmtAgo(ts) {
+    var m = Math.round((Date.now() - ts) / 60000);
+    if (m < 1) return "刚刚生成";
+    if (m < 60) return m + " 分钟前生成";
+    var h = Math.round(m / 60);
+    if (h < 24) return h + " 小时前生成";
+    return Math.round(h / 24) + " 天前生成";
+  }
+
+  function fmtAgoShort(ts) {
+    var m = Math.round((Date.now() - ts) / 60000);
+    if (m < 1) return "刚刚";
+    if (m < 60) return m + " 分钟前";
+    var h = Math.round(m / 60);
+    if (h < 24) return h + " 小时前";
+    return Math.round(h / 24) + " 天前";
+  }
+
+  /* 判断是不是过期了。两个信号：放太久、或者之后对方又发了消息。
+     只提示不自动清 —— 用户要的是"还在"，不是"帮我删"。 */
+  function refStaleReason() {
+    var R = st.ref;
+    if (!R.data || !R.ts) return "";
+    var now = st.total[st.current] || 0;
+    if (R.total && now > R.total) {
+      return "这份判断生成于 " + fmtAgoShort(R.ts) + "，之后又来了 " + (now - R.total) + " 条新消息";
+    }
+    if (Date.now() - R.ts > 6 * 3600 * 1000) return "这份判断生成于 " + fmtAgoShort(R.ts);
+    return "";
+  }
+
+  /* 从后端取回上次生成的那份。切会话、刷新页面都走这里 */
+  async function loadRefState(sid) {
+    var R = st.ref;
+    if (R.stateLoading) return;
+    R.stateLoading = true;
+    try {
+      var resp = await fetch("/api/ref-state?sid=" + encodeURIComponent(sid));
+      if (!resp.ok) return;
+      var d = await resp.json();
+      // 这期间用户可能切走了，或者已经点了生成 —— 都不该被旧记录覆盖
+      if (st.current !== sid || R.sid !== sid) return;
+      if (R.data || R.loading || R.partLoading) return;
+      if (!d || !d.has) return;
+      var cands = (d.cands && typeof d.cands === "object") ? d.cands : {};
+      var dir = (typeof d.dir === "string" && cands[d.dir]) ? d.dir : "base";
+      var arr = Array.isArray(cands[dir]) ? cands[dir] : [];
+      if (!arr.length) return;
+      var sel = Math.min(Math.max(0, Number(d.sel) || 0), arr.length - 1);
+      R.cands = cands;
+      R.dir = dir;
+      R.sel = sel;
+      R.ctx = Number(d.ctx) || R.ctx || 50;
+      R.ts = Number(d.ts) || 0;
+      R.total = Number(d.total) || 0;
+      R.data = {
+        verdict: d.verdict || "",
+        need: d.need || "",
+        mood: Array.isArray(d.mood) ? d.mood : [],
+        subtext: Array.isArray(d.subtext) ? d.subtext : [],
+        to: (d.to && d.to.name) ? d.to : null,
+        reply: arr[sel],
+      };
+    } catch (e) {
+      /* 取不到就当没生成过，不打扰用户 */
+    } finally {
+      R.stateLoading = false;
+      if (R.sid === sid) renderRef();
+    }
+  }
+
+  /* 结果落盘。连点候选时不必每点一次都写盘，攒 250ms 再发 */
+  var refSaveTimer = null;
+  function saveRefState() {
+    var R = st.ref;
+    if (!R.sid || !R.data) return;
+    clearTimeout(refSaveTimer);
+    refSaveTimer = setTimeout(function () {
+      var body = {
+        sid: R.sid, ts: R.ts || Date.now(), ctx: R.ctx, dir: R.dir, sel: R.sel,
+        total: R.total || st.total[R.sid] || 0,
+        verdict: R.data.verdict || "", need: R.data.need || "",
+        mood: R.data.mood || [], subtext: R.data.subtext || [],
+        to: R.data.to || null, cands: R.cands,
+      };
+      fetch("/api/ref-state", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body),
+      }).catch(function () {});
+    }, 250);
+  }
+
+  /* 参数变了（上下文条数、标签、模型），旧结果不成立，盘上那份也一起清。
+     返回 promise：调用方要"清完再置空"，否则下次进入会把旧的读回来 */
+  async function clearRefState(sid) {
+    if (!sid) return;
+    try {
+      await fetch("/api/ref-state/clear", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ sid: sid }),
+      });
+    } catch (e) { /* 清不掉也不影响当前这一屏 */ }
   }
 
   /* part="all"   完整生成：判断 + 拆解 + 回复（会清空候选，从通用那条重来）
@@ -1588,13 +1698,17 @@
         R.sel = arr.length - 1;
         R.data.reply = d.reply;
         R.fresh = "reply";          // 只让回复卡淡入，判断和拆解不动
+        saveRefState();
       } else {
         R.data = d;
         R.cands = {};
         R.cands[R.dir] = [d.reply];
         R.sel = 0;
         R.fresh = "all";
+        R.ts = Date.now();
+        R.total = (typeof d.total === "number") ? d.total : (st.total[st.current] || 0);
         if (typeof d.ctx === "number") R.ctx = d.ctx;
+        saveRefState();
       }
     } catch (e) {
       if (R.sid !== st.current) return;
@@ -1631,6 +1745,8 @@
     var t = refLatest();
     if (t) bits.push("最新 <b>" + esc(t) + "</b>");
     if (typeof st.total[st.current] === "number") bits.push("共 " + st.total[st.current] + " 条");
+    // 恢复出来的结果不是刚生成的，得让人知道这是什么时候的判断
+    if (R.ts) bits.push(esc(fmtAgo(R.ts)));
     var sel = '<select class="ref-sel" id="refCtx">' + [20, 50, 100].map(function (v) {
       return '<option value="' + v + '"' + ((R.ctx || 50) === v ? " selected" : "") + ">" + v + "</option>";
     }).join("") + "</select>";
@@ -1678,6 +1794,10 @@
         (on ? ' style="animation-delay:' + ms + 'ms"' : "");
     }
     var idleHint = R.empty ? "—" : "待生成";
+    var why = has ? refStaleReason() : "";
+    var staleHTML = why
+      ? '<div class="ref-stale">' + esc(why) + "，建议重新生成</div>"
+      : "";
 
     /* 局面判断 */
     var verdict;
@@ -1731,13 +1851,14 @@
         '<div class="ans-foot"><button class="ans-copy" type="button" disabled>复制</button></div>';
     }
 
-    /* 生成过的都列在下面，点哪条切哪条。只有一条时不占地方 */
+    /* 生成过的都列在下面，最新的排最上面 —— 刚生成的那条就该在手边，
+       不用滚到底去找。序号还是按生成顺序（① 最早），只是显示顺序倒过来 */
     var candsHTML = arr.length > 1
       ? '<div class="cands">' +
           '<div class="cands-h">已生成 ' + arr.length + " 条" + (rbusy ? "，正在生成下一条…" : "") + "</div>" +
-          arr.map(function (c, i) {
+          arr.map(function (c, i) { return i; }).reverse().map(function (i) {
             return '<button class="cand' + (i === R.sel ? " on" : "") + '" type="button" data-cand="' + i + '">' +
-              "<i>" + (i + 1) + "</i><span>" + esc(c.text || "") + "</span></button>";
+              "<i>" + (i + 1) + "</i><span>" + esc(arr[i].text || "") + "</span></button>";
           }).join("") +
         "</div>"
       : "";
@@ -1760,7 +1881,8 @@
         "</div>";
     }
 
-    return '<div class="an-title">局面判断</div>' + verdict +
+    return staleHTML +
+      '<div class="an-title">局面判断</div>' + verdict +
       '<div class="an-title">拆解</div>' +
       '<dl class="kv">' +
         "<div><dt>对方诉求</dt><dd" + fx(80) + ">" + need + "</dd></div>" +
@@ -1770,13 +1892,17 @@
       '<div class="answer">' +
         '<div class="ans-head"><span class="ans-label">' + (REF_LABEL[R.dir] || "通用回复") + "</span>" + to + "</div>" +
         ansBody +
-      "</div>" + candsHTML + tail;
+      "</div>" + tail + candsHTML;
   }
 
   function renderRef() {
     var top = $("refTop"), body = $("refBody");
     if (!top || !body) return;
-    if (st.current && st.ref.sid !== st.current) refReset(st.current);
+    if (st.current && st.ref.sid !== st.current) {
+      refReset(st.current);
+      // 上次生成的那份从后端拿回来 —— 不然一切换会话就什么都没了
+      loadRefState(st.current);
+    }
     var keep = body.scrollTop;
     top.innerHTML = refTopHTML();
     body.innerHTML = refBodyHTML();
@@ -1788,6 +1914,7 @@
       st.ref.ctx = Number(sel.value) || 50;
       // 参数变了，旧结果不成立：退回空态，等用户再点生成，不自动重跑
       refReset(st.current);
+      clearRefState(st.current);   // 盘上那份也一起清，切回来不能又是旧的
       renderRef();
       toast("上下文改成 " + st.ref.ctx + " 条，点生成重新判断");
     });
@@ -1826,6 +1953,7 @@
           st.ref.sel = arr.length - 1;
           st.ref.data.reply = arr[st.ref.sel];
           st.ref.fresh = "reply";
+          saveRefState();
           renderRef();
         } else {
           st.ref.sel = 0;
@@ -1844,6 +1972,7 @@
         st.ref.sel = i;
         st.ref.data.reply = list[i];
         st.ref.fresh = "reply";
+        saveRefState();
         renderRef();
       });
     });
@@ -2032,6 +2161,8 @@
     renderChat();
     renderTimeRow();
     renderResult();
+    // 消息到了才有「最新 xx:xx · 共 N 条」和过期判断，回复参考顶部要重画一次
+    if (st.tab === "ref") renderRef();
     $("chatBody").scrollTop = $("chatBody").scrollHeight;
   }
 
@@ -2292,6 +2423,9 @@
       if (cur) cur.tags = vals.tags.slice();
       renderSessions();
       // 标签/模型/提示词都可能变，缓存的回复参考已经不成立了，下次进 tab 重新生成
+      // 标签/模型/提示词都可能变，缓存的回复参考已经不成立了；
+      // 先等盘上那份清掉再置空，否则下次进入又会把旧的读回来
+      await clearRefState(st.current);
       st.ref.cands = {};
       st.ref.sel = 0;
       st.ref.sid = null;
@@ -2316,6 +2450,9 @@
     try {
       await cfgFetch("/api/group-config/reset", { sid: st.current });
       toast("已重置为跟随全局");
+      // 标签/模型/提示词都可能变，缓存的回复参考已经不成立了；
+      // 先等盘上那份清掉再置空，否则下次进入又会把旧的读回来
+      await clearRefState(st.current);
       st.ref.cands = {};
       st.ref.sel = 0;
       st.ref.sid = null;
