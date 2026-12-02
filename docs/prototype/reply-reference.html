@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>回复参考 · 右栏内嵌原型 v2</title>
+<title>回复参考 · 右栏内嵌原型 v3</title>
 <style>
 :root{
   --bg:#f2f3f5; --sidebar:#f3f4f6; --panel:#fff; --chat:#fafbfc;
@@ -30,7 +30,7 @@ button{font-family:inherit;border:0;background:none;cursor:pointer;color:inherit
 
 .app{display:flex;height:100vh;overflow:hidden}
 
-/* ---------- 左：会话 ---------- */
+/* 左：会话 */
 .side{flex:0 0 268px;width:268px;background:var(--sidebar);border-right:1px solid var(--line);display:flex;flex-direction:column}
 .side-head{padding:14px 16px 10px}
 .brand{font-size:15px;font-weight:700;display:flex;align-items:center;gap:7px}
@@ -48,7 +48,7 @@ button{font-family:inherit;border:0;background:none;cursor:pointer;color:inherit
 .stag{display:inline-block;font-size:10.5px;padding:0 5px;border-radius:4px;margin-left:4px;vertical-align:1px;
   color:var(--blue);background:var(--blue-soft);font-weight:600}
 
-/* ---------- 中：聊天 ---------- */
+/* 中：聊天 */
 .main{flex:1;min-width:0;display:flex;flex-direction:row;background:var(--chat)}
 .chat-head{height:52px;flex:0 0 52px;display:flex;align-items:center;gap:10px;padding:0 16px;border-bottom:1px solid var(--line);background:rgba(255,255,255,.7)}
 .chat-name{font-size:15px;font-weight:600}
@@ -61,28 +61,18 @@ button{font-family:inherit;border:0;background:none;cursor:pointer;color:inherit
 .msg{display:flex;gap:9px;padding:4px 0;align-items:flex-start}
 .msg.self{flex-direction:row-reverse}
 .mav{width:30px;height:30px;flex:0 0 30px;border-radius:7px;display:grid;place-items:center;color:#fff;font-size:12px;font-weight:600;margin-top:2px}
-.mid{display:flex;align-items:center;gap:7px;max-width:min(560px,70%)}
+.mid{display:flex;align-items:center;gap:7px;max-width:min(560px,72%)}
 .msg.self .mid{flex-direction:row-reverse}
 .bubble{padding:8px 12px;border-radius:8px;background:var(--bubble-other);font-size:14.5px;line-height:1.6;word-break:break-word;white-space:pre-wrap}
 .msg.self .bubble{background:var(--bubble-self)}
-.msg.hl .bubble{box-shadow:0 0 0 2px var(--accent-line)}
-
-.refbtn{
-  flex:0 0 auto;opacity:0;font-size:11.5px;color:var(--text-2);background:#fff;
-  border:1px solid var(--line-strong);border-radius:20px;padding:3px 9px;white-space:nowrap;
-  transition:opacity .15s,color .15s,border-color .15s,background .15s;
-}
-.msg:hover .refbtn{opacity:1}
-.refbtn:hover{color:var(--accent-ink);border-color:var(--accent-line);background:var(--accent-soft)}
 
 .readonly-bar{flex:0 0 auto;display:flex;align-items:center;justify-content:center;gap:5px;
   font-size:11px;color:var(--text-3);padding:7px 0 9px;border-top:1px solid var(--line)}
 
-/* ---------- 分隔条 ---------- */
 .splitter{flex:0 0 5px;width:5px;cursor:col-resize;background:transparent;position:relative}
 .splitter:hover::after,.splitter.drag::after{content:"";position:absolute;inset:0 2px;background:var(--accent-line);border-radius:2px}
 
-/* ---------- 右：功能栏 ---------- */
+/* 右：功能栏 */
 .ops{flex:0 0 546px;width:546px;min-width:340px;background:var(--panel);border-left:1px solid var(--line);display:flex;flex-direction:column;overflow:hidden}
 .ops-head{flex:0 0 auto;display:flex;align-items:center;padding:9px 12px;border-bottom:1px solid var(--line)}
 .tabs{display:flex;gap:2px;background:var(--chip);padding:3px;border-radius:8px}
@@ -92,45 +82,34 @@ button{font-family:inherit;border:0;background:none;cursor:pointer;color:inherit
 .icon-btn{margin-left:auto;width:26px;height:26px;border-radius:7px;color:var(--text-3);display:grid;place-items:center}
 .icon-btn:hover{background:var(--chip);color:var(--text)}
 
-.pane{flex:1;min-height:0;display:flex;flex-direction:column;flex-direction:column}
+.pane{flex:1;min-height:0;display:flex;flex-direction:column}
 .pane[hidden]{display:none}
 
-/* ---------- 回复参考 ---------- */
-.ref-head{flex:0 0 auto;padding:11px 14px 10px;border-bottom:1px solid var(--line);background:#fcfcfd}
-.rh-top{display:flex;align-items:center;gap:6px;flex-wrap:wrap}
-.rh-name{font-size:13.5px;font-weight:650}
-.tagbtn{
-  display:inline-flex;align-items:center;gap:3px;font-size:11.5px;font-weight:600;
-  color:var(--blue);background:var(--blue-soft);border-radius:5px;padding:2px 7px;
-}
+/* 回复参考 */
+.ref-top{flex:0 0 auto;display:flex;align-items:center;gap:6px;flex-wrap:wrap;
+  padding:9px 14px;border-bottom:1px solid var(--line);background:#fcfcfd}
+.tagbtn{display:inline-flex;align-items:center;gap:3px;font-size:11.5px;font-weight:600;
+  color:var(--blue);background:var(--blue-soft);border-radius:5px;padding:2px 7px}
 .tagbtn:hover{background:rgba(61,126,204,.18)}
-.rh-time{font-size:11.5px;color:var(--text-3)}
-.rh-swap{margin-left:auto;font-size:11.5px;color:var(--text-2);border:1px solid var(--line-strong);border-radius:6px;padding:2px 8px;background:#fff}
-.rh-swap:hover{color:var(--accent-ink);border-color:var(--accent-line)}
-.rh-quote{margin-top:7px;font-size:13px;line-height:1.6;background:#f4f5f7;border-radius:7px;padding:7px 9px;
-  display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
-.rh-meta{margin-top:6px;font-size:11px;color:var(--text-3)}
-.rh-meta b{color:var(--text-2);font-weight:650}
-
-.ref-body{flex:1;overflow:auto;padding:13px 14px 6px;min-height:0}
-
-.params{display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding-bottom:11px;margin-bottom:11px;border-bottom:1px dashed var(--line)}
-.plabel{font-size:11.5px;color:var(--text-3)}
-.psel{font-size:11.5px;color:var(--text);background:#fff;border:1px solid var(--line-strong);border-radius:6px;padding:2px 20px 2px 7px;cursor:pointer;
-  appearance:none;
+.rmeta{font-size:11px;color:var(--text-3);display:inline-flex;align-items:center;gap:3px}
+.rmeta b{color:var(--text-2);font-weight:650}
+.psel{font-size:11px;color:var(--text-2);background:#fff;border:1px solid var(--line-strong);border-radius:5px;
+  padding:1px 16px 1px 5px;cursor:pointer;appearance:none;
   background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='8' height='6'><path d='M1 1l3 3 3-3' stroke='%239aa0a8' stroke-width='1.3' fill='none' stroke-linecap='round'/></svg>");
-  background-repeat:no-repeat;background-position:right 5px center}
+  background-repeat:no-repeat;background-position:right 4px center}
 .psel:hover{border-color:var(--accent-line)}
+
+.ref-body{flex:1;overflow:auto;padding:13px 14px 10px;min-height:0}
 
 .an-title{font-size:11px;color:var(--text-3);letter-spacing:.06em;margin-bottom:6px;display:flex;align-items:center;gap:6px}
 .an-title::after{content:"";flex:1;height:1px;background:var(--line)}
-.verdict{font-size:13.5px;line-height:1.78;margin:0 0 14px}
-.verdict mark{background:rgba(250,81,81,.13);color:var(--red-ink);padding:0 3px;border-radius:3px;font-weight:600}
+.verdict{font-size:13.5px;line-height:1.75;margin:0 0 13px}
+.verdict mark{background:rgba(250,81,81,.12);color:var(--red-ink);padding:0 3px;border-radius:3px;font-weight:600}
 
-.kv{display:grid;grid-template-columns:58px 1fr;gap:8px;padding:7px 0;border-top:1px dashed var(--line)}
+.kv{display:grid;grid-template-columns:56px 1fr;gap:8px;padding:6px 0;border-top:1px dashed var(--line)}
 .kv:first-of-type{border-top:0;padding-top:0}
 .kv dt{font-size:11.5px;color:var(--text-3);padding-top:1px}
-.kv dd{margin:0;font-size:12.5px;line-height:1.66}
+.kv dd{margin:0;font-size:12.5px;line-height:1.62}
 
 .mood{display:flex;align-items:center;gap:5px;flex-wrap:wrap;font-size:11.5px}
 .mood i{font-style:normal;padding:1.5px 7px;border-radius:5px;background:var(--chip);color:var(--text-2)}
@@ -138,63 +117,37 @@ button{font-family:inherit;border:0;background:none;cursor:pointer;color:inherit
 .mood s{text-decoration:none;color:var(--text-3);font-size:10px}
 
 .sub-list{margin:0;padding-left:14px}
-.sub-list li{margin:2px 0}
+.sub-list li{margin:1px 0}
 
-.risk-card{border:1px solid rgba(250,81,81,.26);background:rgba(250,81,81,.045);border-radius:9px;padding:9px 11px;margin-bottom:14px}
-.risk-card .rt{font-size:11px;color:var(--red-ink);font-weight:700;letter-spacing:.04em;margin-bottom:4px}
-.risk-item{font-size:12px;line-height:1.62;margin:3px 0;color:var(--text)}
-.risk-item b{font-weight:650}
-.risk-item .arrow{color:var(--red);margin:0 3px}
-.risk-item .after{color:var(--text-2)}
-
-.styles{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:9px}
-.sty{font-size:11.5px;padding:3px 10px;border-radius:20px;border:1px solid var(--line-strong);color:var(--text-3);background:#fff;transition:.13s;position:relative}
-.sty:hover{border-color:var(--text-3);color:var(--text-2)}
-.sty.on{color:var(--accent-ink);border-color:var(--accent-line);background:var(--accent-soft);font-weight:650}
-.sty.blocked::after{content:"";position:absolute;top:2px;right:3px;width:4px;height:4px;border-radius:50%;background:var(--amber)}
-
-.cand{border:1px solid var(--line);border-radius:10px;padding:10px 11px;margin-bottom:8px;transition:.15s;background:#fff}
-.cand:hover{border-color:var(--accent-line);box-shadow:0 2px 8px rgba(7,193,96,.07)}
-.cand-text{margin:0 0 7px;font-size:13.5px;line-height:1.7}
+/* 回复卡 */
+.answer{margin-top:14px;border:1px solid rgba(7,193,96,.26);background:rgba(7,193,96,.045);border-radius:11px;padding:12px 13px}
+.answer-label{font-size:10.5px;color:var(--accent-ink);font-weight:700;letter-spacing:.05em;margin-bottom:6px}
+.answer-text{margin:0;font-size:14.5px;line-height:1.72}
 .fill{background:rgba(255,159,10,.15);color:var(--amber-ink);border-bottom:1px dashed var(--amber);border-radius:4px 4px 0 0;padding:0 3px}
-.cand-meta{display:flex;align-items:flex-start;gap:7px;font-size:11.5px;color:var(--text-2);line-height:1.5}
-.cand-meta .eff{flex:1;min-width:0}
-.badge{flex:0 0 auto;font-size:10.5px;padding:1px 6px;border-radius:20px;font-weight:650}
-.badge.low{background:rgba(7,193,96,.12);color:var(--accent-ink)}
-.badge.mid{background:rgba(255,159,10,.15);color:var(--amber-ink)}
-.badge.high{background:rgba(250,81,81,.12);color:var(--red-ink)}
-.cand-ops{display:flex;align-items:center;gap:3px;margin-top:8px;padding-top:7px;border-top:1px solid var(--line)}
-.cand-ops button{font-size:11.5px;color:var(--text-2);padding:2px 7px;border-radius:5px;transition:.12s}
-.cand-ops button:hover{background:var(--chip);color:var(--text)}
-.cand-ops .copy{color:var(--accent-ink);font-weight:650;margin-left:auto}
-.cand-ops .copy:hover{background:var(--accent-soft)}
-.cand-ops .bad:hover{color:var(--red-ink);background:rgba(250,81,81,.07)}
+.answer-foot{display:flex;align-items:center;gap:8px;margin-top:9px;padding-top:8px;border-top:1px solid rgba(7,193,96,.16)}
+.answer-foot .eff{flex:1;font-size:11.5px;color:var(--text-2);line-height:1.5}
+.copy{font-size:12px;color:#fff;background:var(--accent);border-radius:7px;padding:4px 13px;font-weight:600}
+.copy:hover{background:var(--accent-ink)}
 
-.blk{padding:26px 16px;text-align:center;border:1px dashed var(--line-strong);border-radius:10px;background:#fcfcfd}
-.blk-ico{width:28px;height:28px;border-radius:50%;background:var(--chip);display:grid;place-items:center;margin:0 auto 8px;color:var(--text-3);font-size:13px;font-weight:700}
-.blk-t{font-size:12.5px;font-weight:650;margin-bottom:4px}
-.blk-d{font-size:11.5px;color:var(--text-2);line-height:1.65;max-width:280px;margin:0 auto}
+/* 方向键：紧跟在回复卡下方，不钉在面板底部——否则内容短时会和回复卡脱开一大截 */
+.dirs{display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-top:16px;padding-top:11px;border-top:1px dashed var(--line)}
+.dir{font-size:11.5px;padding:4px 11px;border-radius:20px;border:1px solid var(--line-strong);color:var(--text-2);background:#fff;transition:.13s}
+.dir:hover{border-color:var(--accent-line);color:var(--accent-ink);background:var(--accent-soft)}
+.dir.on{border-color:var(--accent-line);background:var(--accent-soft);color:var(--accent-ink);font-weight:650}
+.dir.ghost{border-style:dashed}
+.dir-sep{width:1px;height:14px;background:var(--line-strong);margin:0 1px}
 
-.empty{padding:34px 16px;text-align:center}
-.empty h6{font-size:13px;margin:0 0 6px}
-.empty p{font-size:11.5px;color:var(--text-3);line-height:1.7;margin:0 0 14px}
-.recent{text-align:left;border:1px solid var(--line);border-radius:9px;overflow:hidden;background:#fff}
-.recent button{display:block;width:100%;text-align:left;padding:8px 10px;font-size:12px;color:var(--text-2);
-  border-bottom:1px solid var(--line);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.recent button:last-child{border-bottom:0}
-.recent button:hover{background:var(--chip);color:var(--text)}
-
+/* 骨架 */
 .sk{border-radius:7px;background:linear-gradient(90deg,#f0f1f3 25%,#f7f8f9 50%,#f0f1f3 75%);background-size:200% 100%;animation:sh 1.2s infinite linear}
 @keyframes sh{0%{background-position:200% 0}100%{background-position:-200% 0}}
 .sk-line{height:11px;margin-bottom:8px}
-.sk-card{height:66px;margin-bottom:8px;border-radius:9px}
+.sk-card{height:86px;margin-top:12px;border-radius:10px}
 
-.ref-foot{flex:0 0 auto;display:flex;align-items:center;gap:9px;padding:9px 14px;border-top:1px solid var(--line);background:#fcfcfd}
-.btn-ghost{font-size:12px;color:var(--text-2);border:1px solid var(--line-strong);border-radius:7px;padding:4px 12px;background:#fff;transition:.13s}
-.btn-ghost:hover{color:var(--accent-ink);border-color:var(--accent-line);background:var(--accent-soft)}
-.foot-note{font-size:11px;color:var(--text-3);margin-left:auto}
+.empty{padding:46px 20px;text-align:center}
+.empty h6{font-size:13px;margin:0 0 6px}
+.empty p{font-size:11.5px;color:var(--text-3);line-height:1.7;margin:0}
 
-/* ---------- 选择 / 历史 / 配置 ---------- */
+/* 选择 / 历史 / 配置 */
 .ops-body{flex:1;min-height:0;display:flex;flex-direction:column;gap:9px;padding:12px 14px;overflow-y:auto}
 .time-row{display:flex;gap:5px;flex-wrap:wrap}
 .tbtn{font-size:11.5px;padding:3px 9px;border-radius:6px;border:1px solid var(--line-strong);color:var(--text-2);background:#fff}
@@ -205,7 +158,6 @@ button{font-family:inherit;border:0;background:none;cursor:pointer;color:inherit
 .sr-total{color:var(--text-3);margin-left:6px}
 .qa-btn{margin-left:auto;font-size:11.5px;color:var(--text-2)}
 .btn-primary{background:var(--accent);color:#fff;border-radius:8px;padding:8px;font-size:13px;font-weight:600;opacity:.45}
-.btn-primary:hover{opacity:1}
 .hint-line{font-size:11px;color:var(--text-3);line-height:1.6;margin-top:2px}
 .hcard{border:1px solid var(--line);border-radius:9px;padding:9px 10px;margin-bottom:8px;background:#fff}
 .hcard .ht{font-size:12.5px;font-weight:600;display:flex;align-items:center;gap:6px}
@@ -224,25 +176,21 @@ button{font-family:inherit;border:0;background:none;cursor:pointer;color:inherit
 .tg.on{color:var(--blue);border-color:rgba(61,126,204,.45);background:var(--blue-soft);font-weight:650}
 .ta-hint{font-size:11px;color:var(--text-3);margin-top:6px;line-height:1.55}
 .sw-line{display:flex;align-items:center;gap:6px;font-size:12px;color:var(--text-2);margin:5px 0}
-.sw-line i{width:26px;height:15px;border-radius:20px;background:var(--line-strong);position:relative;display:block;transition:.15s}
+.sw-line i{width:26px;height:15px;border-radius:20px;background:var(--line-strong);position:relative;display:block}
 .sw-line i::after{content:"";position:absolute;top:2px;left:2px;width:11px;height:11px;border-radius:50%;background:#fff;transition:.15s}
 .sw-line.on i{background:var(--accent)}
 .sw-line.on i::after{left:13px}
 .sel-full{width:100%;font-size:12px;padding:5px 8px;border:1px solid var(--line-strong);border-radius:7px;background:#fff;color:var(--text)}
 
-/* ---------- 标签弹层 ---------- */
+/* 标签弹层 */
 .pop{position:fixed;z-index:80;background:#fff;border:1px solid var(--line-strong);border-radius:10px;
   box-shadow:var(--shadow-lg);padding:6px;display:none;width:196px}
 .pop.on{display:block}
 .pop .pt{font-size:10.5px;color:var(--text-3);padding:4px 8px 6px}
-.pop button{display:block;width:100%;text-align:left;font-size:12.5px;padding:6px 9px;border-radius:6px;color:var(--text-2)}
-.pop button:hover{background:var(--chip);color:var(--text)}
-.pop button.cur{color:var(--blue);font-weight:650;background:var(--blue-soft)}
 .pop .pgrid{display:flex;flex-wrap:wrap;gap:5px;padding:2px 4px 6px}
-.pop .pgrid button{display:inline-block;width:auto;text-align:center;font-size:12px;padding:4px 9px;
-  border:1px solid var(--line-strong);border-radius:6px;background:#fff}
+.pop .pgrid button{font-size:12px;padding:4px 9px;border:1px solid var(--line-strong);border-radius:6px;background:#fff;color:var(--text-2)}
 .pop .pgrid button:hover{border-color:var(--text-3)}
-.pop .pgrid button.cur{border-color:rgba(61,126,204,.45);background:var(--blue-soft);color:var(--blue)}
+.pop .pgrid button.cur{border-color:rgba(61,126,204,.45);background:var(--blue-soft);color:var(--blue);font-weight:650}
 .pop .pn{border-top:1px solid var(--line);margin-top:2px;padding:6px 8px 2px;font-size:10.5px;color:var(--text-3);line-height:1.5}
 
 .toast{position:fixed;left:50%;bottom:34px;transform:translate(-50%,14px);background:rgba(23,24,26,.92);color:#fff;
@@ -256,7 +204,7 @@ button{font-family:inherit;border:0;background:none;cursor:pointer;color:inherit
   <aside class="side">
     <div class="side-head">
       <div class="brand"><i></i>chatview</div>
-      <div class="side-sub">原型 v2 · 右栏内嵌 · 数据为示例</div>
+      <div class="side-sub">原型 v3 · 数据为示例</div>
     </div>
     <div class="slist" id="slist"></div>
   </aside>
@@ -287,17 +235,11 @@ button{font-family:inherit;border:0;background:none;cursor:pointer;color:inherit
         </button>
       </header>
 
-      <!-- 回复参考 -->
       <div class="pane" id="refPane">
-        <div class="ref-head" id="refHead"></div>
+        <div class="ref-top" id="refTop"></div>
         <div class="ref-body" id="refBody"></div>
-        <div class="ref-foot">
-          <button class="btn-ghost" id="againBtn">换一批</button>
-          <span class="foot-note">仅给参考，不会发送</span>
-        </div>
       </div>
 
-      <!-- 选择 -->
       <div class="pane" id="pickPane" hidden>
         <div class="ops-body">
           <div class="time-row">
@@ -321,7 +263,6 @@ button{font-family:inherit;border:0;background:none;cursor:pointer;color:inherit
         </div>
       </div>
 
-      <!-- 历史 -->
       <div class="pane" id="histPane" hidden>
         <div class="ops-body">
           <div class="hcard">
@@ -342,39 +283,33 @@ button{font-family:inherit;border:0;background:none;cursor:pointer;color:inherit
         </div>
       </div>
 
-      <!-- 群配置 -->
       <div class="pane" id="cfgPane" hidden>
         <div class="ops-body">
           <div class="cfg-head">
-            <div class="cfg-title" id="cfgTitle">张总 · 本群配置</div>
+            <div class="cfg-title" id="cfgTitle">本群配置</div>
             <button class="cfg-reset">重置</button>
             <button class="cfg-save">保存</button>
           </div>
-
           <div class="cfg-sec">
             <h5>标签 · 决定 AI 判断的关系与语气</h5>
             <div class="tag-grid" id="cfgTags"></div>
             <div class="ta-hint">人和群都能打标签。回复参考按标签调整称呼、敬语密度、能不能开玩笑。</div>
           </div>
-
           <div class="cfg-sec">
             <h5>过滤条件</h5>
             <div class="sw-line on"><i></i>系统消息</div>
             <div class="sw-line on"><i></i>广告划水</div>
             <div class="sw-line"><i></i>排除非文本</div>
           </div>
-
           <div class="cfg-sec">
             <h5>提示词（总结用）</h5>
             <select class="sel-full"><option>群聊日报 · 默认</option><option>会议纪要</option></select>
             <div class="ta-hint">只影响「选择 → 生成总结」，不影响回复参考。</div>
           </div>
-
           <div class="cfg-sec">
             <h5>模型</h5>
             <select class="sel-full"><option>跟随全局</option><option>kimi-k3</option></select>
           </div>
-
           <div class="cfg-sec" style="border-bottom:0">
             <h5>定时整理</h5>
             <div class="sw-line"><i></i>每天自动整理</div>
@@ -394,16 +329,20 @@ button{font-family:inherit;border:0;background:none;cursor:pointer;color:inherit
    ============================================================ */
 const TAGS = ['客户','工作','朋友','亲人','家人','陌生人'];
 
-const STYLES = [
-  {key:'calm',  name:'稳妥'},
-  {key:'humor', name:'幽默'},
-  {key:'edge',  name:'适度怼'},
-  {key:'hype',  name:'群聊吹水'}
+/* 方向 = 对已给出的那一条再做加工，不是"生成前先选风格" */
+const DIRS = [
+  {key:'short',  name:'短一点'},
+  {key:'polite', name:'客气点'},
+  {key:'humor',  name:'幽默点'},
+  {key:'edge',   name:'怼一点'}
 ];
+
+/* 回复卡左上角的标签。不能直接拿按钮名拼，否则会拼出「短一版」这种话 */
+const LABEL = {base:'通用回复', short:'精简版', polite:'客气版', humor:'幽默版', edge:'直说版'};
 
 const SESSIONS = [
   {
-    id:'s1', name:'张总 · 报价沟通', tag:'单聊', av:'张', avc:'#4b8bf5',
+    id:'s1', name:'张总 · 报价沟通', tag:'单聊', av:'张', avc:'#4b8bf5', sc:'cost',
     prev:'这个方案你们是不是又没考虑过成本？', time:'09:41', total:128,
     msgs:[
       {id:'a1', d:'昨天', sender:'张总', av:'张', avc:'#4b8bf5', t:'16:20', text:'方案什么时候能给个初版'},
@@ -415,189 +354,159 @@ const SESSIONS = [
       {id:'a7', self:true, sender:'我', av:'我', avc:'#07c160', t:'09:14', text:'这版多了数据看板和一键导出，明细在附件第 2 页'},
       {id:'a8', sender:'张总', av:'张', avc:'#4b8bf5', t:'09:20', text:'行，我先看看'},
       {id:'a9', sender:'张总', av:'张', avc:'#4b8bf5', t:'09:38', text:'对了，上次那个超支的事我还没跟老板提。'},
-      {id:'a10', sender:'张总', av:'张', avc:'#4b8bf5', t:'09:41', text:'这个方案你们是不是又没考虑过成本？上次也是这样。', sc:'cost'},
-      {id:'a11', sender:'张总', av:'张', avc:'#4b8bf5', t:'09:41', text:'我不是要吵架，就是想把这个事说清楚。', sc:'cost'}
+      {id:'a10', sender:'张总', av:'张', avc:'#4b8bf5', t:'09:41', text:'这个方案你们是不是又没考虑过成本？上次也是这样。'}
     ]
   },
   {
-    id:'s2', name:'蜗牛和朋友们', tag:'群聊 42人', av:'蜗', avc:'#f0a34b',
+    id:'s2', name:'蜗牛和朋友们', tag:'群聊 42人', av:'蜗', avc:'#f0a34b', sc:'launch',
     prev:'兄弟们，我的小程序终于上线了 🎉', time:'14:11', total:842,
     msgs:[
       {id:'b1', d:'昨天', sender:'阿May', av:'M', avc:'#8b6ef0', t:'20:11', text:'今天那个直播有人看了吗'},
       {id:'b2', sender:'老陈', av:'陈', avc:'#3fa87a', t:'20:15', text:'看了十分钟，讲得一般'},
       {id:'b3', d:'今天', sender:'大熊', av:'熊', avc:'#e0654f', t:'13:02', text:'有人在吗'},
-      {id:'b4', sender:'大熊', av:'熊', avc:'#e0654f', t:'13:20', text:'有人会写爬虫吗，帮我抓点数据，很快的', sc:'freework'},
+      {id:'b4', sender:'大熊', av:'熊', avc:'#e0654f', t:'13:20', text:'有人会写爬虫吗，帮我抓点数据，很快的'},
       {id:'b5', sender:'阿May', av:'M', avc:'#8b6ef0', t:'14:02', text:'周末有人去爬梧桐山吗'},
       {id:'b6', sender:'老陈', av:'陈', avc:'#3fa87a', t:'14:05', text:'我可能去，看天气'},
-      {id:'b7', sender:'小周', av:'周', avc:'#d8a13a', t:'14:11', text:'兄弟们，我的小程序终于上线了 🎉', sc:'launch'},
-      {id:'b8', sender:'小周', av:'周', avc:'#d8a13a', t:'14:11', text:'蜗牛工具箱 · 一个能在手机上管微信群公告的小东西', sc:'launch'}
+      {id:'b7', sender:'小周', av:'周', avc:'#d8a13a', t:'14:11', text:'兄弟们，我的小程序终于上线了 🎉'},
+      {id:'b8', sender:'小周', av:'周', avc:'#d8a13a', t:'14:11', text:'蜗牛工具箱，一个能在手机上管群公告的小东西'}
     ]
   },
   {
-    id:'s3', name:'妈', tag:'单聊', av:'妈', avc:'#c96a8e',
+    id:'s3', name:'妈', tag:'单聊', av:'妈', avc:'#c96a8e', sc:'mom',
     prev:'不回来就算了，我就是问问', time:'10:22', total:36,
     msgs:[
       {id:'c1', d:'昨天', sender:'妈', av:'妈', avc:'#c96a8e', t:'19:40', text:'降温了，你那件厚外套找出来没'},
       {id:'c2', self:true, sender:'我', av:'我', avc:'#07c160', t:'21:05', text:'找了，穿上了'},
-      {id:'c3', d:'今天', sender:'妈', av:'妈', avc:'#c96a8e', t:'10:20', text:'周末回来吃饭吗？你爸买了螃蟹', sc:'mom'},
-      {id:'c4', sender:'妈', av:'妈', avc:'#c96a8e', t:'10:22', text:'不回来就算了，我就是问问', sc:'mom'}
+      {id:'c3', d:'今天', sender:'妈', av:'妈', avc:'#c96a8e', t:'10:20', text:'周末回来吃饭吗？你爸买了螃蟹'},
+      {id:'c4', sender:'妈', av:'妈', avc:'#c96a8e', t:'10:22', text:'不回来就算了，我就是问问'}
     ]
   }
 ];
 
 const SCENARIOS = {
-  /* ================= A · 客户 · 成本质疑 ================= */
+  /* ================= 客户 · 成本质疑 ================= */
   cost:{
-    name:'张总', time:'09:41',
-    quote:'这个方案你们是不是又没考虑过成本？上次也是这样。',
-    tag:'客户', ctx:50, span:'昨天 16:20 至今', goal:'说明成本',
-    styles:{calm:true, humor:true, edge:false, hype:true},
-    read:{
-      verdict:'三轮下来他要的东西变了：昨天 16:20 催初版，是<mark>要时间</mark>；今早看到报价先问「比上次高了不少」，是<mark>要解释</mark>；现在把「没考虑成本」摆上桌，是要一个<mark>不会再出上次的事</mark>的保证。他已经不在这版多少钱上了。',
-      need:'不是压价，是要「这次别再翻车」的确定性。',
-      mood:[['昨天 16:20','催'],['今早 09:12','压'],['09:41','摊牌']],
-      subtext:[
-        '「上次也是这样」把你放进「重复犯错」的框架里，这句必须先拆，否则后面每个数字都在佐证它',
-        '他提了三次成本，一次没给预算上限——他要的是态度，不是报价',
-        '「我不是要吵架」是他给自己留的台阶，说明他也不想把关系搞僵'
-      ],
-      relation:'客户 · 合作 2 年 · 你方是乙方'
-    },
-    risks:[
-      {point:'顺着认「没考虑成本」', effect:'等于接下「反复出问题」这个定性，后面每个数字都会被拿来验证'},
-      {point:'立刻报一个新的成本价', effect:'没弄清他真实诉求就报价，容易被当成可压缩的空间'}
+    latest:'09:41', tag:'客户', ctx:50,
+    verdict:'三轮下来他要的东西变了：昨天催初版是要<mark>时间</mark>，今早问「比上次高了不少」是要<mark>解释</mark>，现在把「没考虑成本」摆上桌，是要一个<mark>不会再出上次的事</mark>的保证。他已经不在这版多少钱上了。',
+    need:'不是压价，是要「这次别再翻车」的确定性。',
+    mood:[['昨天 16:20','催'],['今早 09:12','压'],['09:41','摊牌']],
+    subtext:[
+      '「上次也是这样」把你放进「重复犯错」的框架，得先拆掉这句',
+      '他提了三次成本，一次没给预算上限——要的是态度，不是报价'
     ],
     replies:{
-      calm:[
+      base:[
         {text:'成本我算了，只是这版按效果优先排的，没把取舍摆到明面上，这是我的问题。我把三档成本拆开列一版，[待填:明天上午] 发您，您看哪档合适我们再往下走。',
-         eff:'认了「没摆明」这个具体问题，没认「没考虑」，也没承诺降价', risk:'low'},
+         eff:'认了「没摆明」，没认「没考虑」，也没承诺降价'},
         {text:'这块我补一份成本拆解给您，按必须项和可选项分开。您先看结构，数字我们再对。',
-         eff:'把话题从「态度」拉回「材料」，争取一天缓冲', risk:'low'},
-        {text:'这样，我 [待填:今天 18:00 前] 把三档成本拆解发您。您先划结构，数字我们再对。',
-         eff:'给了一个具体时间点，但时间由你填——系统不替你承诺', risk:'low'}
+         eff:'把话题从「态度」拉回「材料」，争取一天缓冲'}
+      ],
+      short:[
+        {text:'成本算过，是我没把取舍摆出来。明天上午给您一版三档对比。',
+         eff:'一句到位，给了时间和交付物'},
+        {text:'成本没问题，是我没说清。明天上午发您明细。',
+         eff:'最短的止损，但显得有点急'}
+      ],
+      polite:[
+        {text:'张总，成本这块确实是我沟通不到位，没提前把取舍讲清楚。我整理一版明细，明天上午发您过目。',
+         eff:'把责任放在沟通上，姿态低但不认「没考虑」'},
+        {text:'您提醒得对，这块我确实该早点摊开讲。我今天整理一份成本说明，明天上午给您。',
+         eff:'先接住情绪，再给动作，适合对方正在气头上'}
       ],
       humor:[
         {text:'考虑了，就是考虑得比较乐观。我把它掰开给您看，哪块该省您直接划。',
-         eff:'自嘲落点在「乐观」这个判断上，不伤对方也不伤自己', risk:'mid'}
+         eff:'自嘲落点在「乐观」这个判断上，不伤对方也不伤自己'},
+        {text:'成本在的，只是它比较谦虚，躲在附件第 3 页。我单独拎出来给您看。',
+         eff:'用玩笑化解「没考虑」这个指控，对方多半会笑一下'}
       ],
       edge:[
         {text:'成本测算在第一版第 3 页，上周三发您的时候一起发的。可能附件太多被压下去了，我再单独发一遍。',
-         eff:'用事实推翻「没考虑」，全程没有一句评价对方的话', risk:'mid'},
-        {text:'上次超支的复盘我们做过一版，里面三条改进这版都落进去了。要不我把那份也一起发您，对着看更清楚。',
-         eff:'把「上次」从把柄变成进度，反守为攻', risk:'mid'}
-      ],
-      hype:{blocked:true, reason:'这是单聊，对方正在不满。起哄会把事情搞砸，也没人接。'}
-    }
-  },
-
-  /* ================= B · 朋友 · 群里报喜 ================= */
-  launch:{
-    name:'小周', time:'14:11',
-    quote:'兄弟们，我的小程序终于上线了 🎉',
-    tag:'朋友', ctx:50, span:'昨天 20:11 至今', goal:'只是接话',
-    styles:{calm:true, humor:true, edge:true, hype:true},
-    read:{
-      verdict:'小周昨晚就在群里冒泡，今天中午才把上线消息发出来，<mark>终于</mark>两个字说明这事拖了很久、过程不顺。他要的是「有人接住」，不是评价。这种时候最忌只说一个「牛」，也最忌追问细节——那会把庆祝变成评审。',
-      need:'求认可，顺便让群里知道他最近在忙什么。',
-      mood:[['昨晚 20:11','闲聊'],['今天 14:11','报喜']],
-      subtext:[
-        '「终于」暗示过程不顺，他可能憋了很久',
-        '发在群里而不是私聊，是想被更多人看到'
-      ],
-      relation:'朋友 · 群聊 42 人 · 平级'
-    },
-    risks:[
-      {point:'追问技术细节或直接提改进建议', effect:'把庆祝变成评审，他会觉得扫兴'}
-    ],
-    replies:{
-      calm:[
-        {text:'恭喜！从 0 到能跑是最难的一步，后面就顺了。',
-         eff:'稳，给了肯定，也给了接下来的台阶', risk:'low'}
-      ],
-      humor:[
-        {text:'恭喜！建议先截图存证。等用户开始提需求那天，你会怀念现在这个版本。',
-         eff:'熟人式共情，不抢他的主角位置', risk:'low'}
-      ],
-      edge:{blocked:true, reason:'人家在报喜，这时候怼没有任何由头。硬给只会显得刻薄。'},
-      hype:[
-        {text:'@小周 终于等到！这个必须发个红包庆祝一下 🎉',
-         eff:'把气氛推上去，还把话题递回给他', risk:'low'},
-        {text:'@小周 我先注册为敬，第一批用户算我一个。',
-         eff:'用行动捧场，比嘴上夸更有分量', risk:'low'}
+         eff:'用事实推翻「没考虑」，全程没有一句评价对方的话'},
+        {text:'上次超支的复盘我们做过一版，三条改进这版都落进去了。要不连那份一起发您，对着看更清楚。',
+         eff:'把「上次」从把柄变成进度，反守为攻'}
       ]
     }
   },
 
-  /* ================= C · 朋友 · 被当免费劳力 ================= */
-  freework:{
-    name:'大熊', time:'13:20',
-    quote:'有人会写爬虫吗，帮我抓点数据，很快的',
-    tag:'朋友', ctx:50, span:'昨天 20:11 至今', goal:'拒绝',
-    styles:{calm:true, humor:true, edge:true, hype:true},
-    read:{
-      verdict:'大熊 13:02 先问了一句「有人在吗」，铺垫了 18 分钟才提需求——<mark>他知道这个请求不太占理</mark>。<mark>很快的</mark>是给自己减负的说法，不是给你的承诺。公开场合直接拒会让他下不来台，但答应下来大概率是白干。',
-      need:'免费找个人干活，也在试群里谁好用。',
-      mood:[['13:02','试探'],['13:20','提需求']],
-      subtext:[
-        '「很快的」在预先降低你的心理成本',
-        '先问「有人在吗」再提需求，说明他预判了会被拒绝'
-      ],
-      relation:'朋友 · 群聊 42 人 · 平级'
-    },
-    risks:[
-      {point:'直接回「我来」', effect:'这类需求几乎没有「很快」的，接了就是长期维护'},
-      {point:'公开拒绝得太硬', effect:'群里其他人会记住你不好说话，下次不找你合作'}
+  /* ================= 朋友群 · 报喜 ================= */
+  launch:{
+    latest:'14:11', tag:'朋友', ctx:50,
+    verdict:'小周昨晚就在群里冒泡，今天中午才把上线消息发出来，<mark>终于</mark>两个字说明这事拖了很久、过程不顺。他要的是「有人接住」，不是评价。这种时候最忌只说一个「牛」，也最忌追问细节——那会把庆祝变成评审。',
+    need:'求认可，顺便让群里知道他最近在忙什么。',
+    mood:[['昨晚 20:11','闲聊'],['今天 14:11','报喜']],
+    subtext:[
+      '「终于」暗示过程不顺，他可能憋了很久',
+      '发在群里而不是私聊，是想被更多人看到'
     ],
     replies:{
-      calm:[
-        {text:'爬虫我能写，但得看目标站点有没有反爬，工作量差挺多。你把具体网址和要抓的字段发我，我评估一下要多久。',
-         eff:'不拒绝也不白接，把「很快」换成「先评估」', risk:'low'}
+      base:[
+        {text:'@小周 终于等到！这个必须发个红包庆祝一下 🎉',
+         eff:'把气氛推上去，还把话题递回给他'},
+        {text:'@小周 我先注册为敬，第一批用户算我一个。',
+         eff:'用行动捧场，比嘴上夸更有分量'}
+      ],
+      short:[
+        {text:'恭喜！这个必须庆祝 🎉', eff:'最短的接住，不掉分也不出彩'},
+        {text:'@小周 牛啊，恭喜！', eff:'群里人多的时候，这一句最省事'}
+      ],
+      polite:[
+        {text:'恭喜小周，上线是件大事，这段时间辛苦了。', eff:'稳，把功劳归到「辛苦」上，不显得敷衍'},
+        {text:'恭喜！从想法到上线不容易，值得庆祝一下。', eff:'承认过程，比只夸结果更让人受用'}
       ],
       humor:[
-        {text:'会一点。但我写的爬虫有个特点：跑三天必崩，崩了还得我修。你确定要吗 😂',
-         eff:'用自嘲把预期打下去，同时留了退路', risk:'mid'}
+        {text:'恭喜！建议先截图存证，等用户开始提需求那天，你会怀念现在这个版本。',
+         eff:'熟人式共情，不抢他的主角位置'},
+        {text:'恭喜！接下来就是修 bug 的下半场了，先享受这一晚。',
+         eff:'把庆祝和现实放在一起说，朋友间最吃这套'}
       ],
       edge:[
-        {text:'这个我一般按项目算，不按「很快」算。你把需求发我，我报个工时，你觉得合适咱就干。',
-         eff:'直接拆掉「很快的」这个前提，但不针对人', risk:'mid'}
-      ],
-      hype:{blocked:true, reason:'这不是起哄的场合。帮他吆喝等于替别人答应，把群里其他人也架上去。'}
+        {text:'恭喜。不过先说好，出了 bug 别在群里喊我，我不接售后 😄',
+         eff:'互损一句，关系够近才敢这么说'},
+        {text:'恭喜！三个月做出来不容易，就是名字能不能再想想，「蜗牛」听着就慢。',
+         eff:'拿产品吐槽，不碰人，反而显得你真看了'}
+      ]
     }
   },
 
-  /* ================= D · 亲人 · 妈妈问回不回家 ================= */
+  /* ================= 亲人 · 妈妈问回不回家 ================= */
   mom:{
-    name:'妈', time:'10:20',
-    quote:'周末回来吃饭吗？你爸买了螃蟹',
-    tag:'亲人', ctx:50, span:'昨天 19:40 至今', goal:'答应',
-    styles:{calm:true, humor:true, edge:true, hype:true},
-    read:{
-      verdict:'她问的是吃饭，想的是你回不回来。<mark>你爸买了螃蟹</mark>是她给的台阶——不说想你，说买了菜。紧接着那句「不回来就算了」是<mark>提前替你把拒绝说出口</mark>，说明她已经在担心被拒绝，而且不会问第二次。',
-      need:'想知道你回不回来，但不想给你压力。',
-      mood:[['昨天 19:40','关心'],['今天 10:20','试探']],
-      subtext:[
-        '「你爸买了螃蟹」是把想念包装成一件具体的事',
-        '「不回来就算了」是怕被拒绝，先替你说出来',
-        '连着两天开口，说明她一直在等你回话'
-      ],
-      relation:'亲人 · 母亲 · 平常一两周联系一次'
-    },
-    risks:[
-      {point:'只回「看情况」或「再说」', effect:'她会一直等，而且不会再问第二次——这条消息可能就是最后一次开口'}
+    latest:'10:22', tag:'亲人', ctx:50,
+    verdict:'她问的是吃饭，想的是你回不回来。<mark>你爸买了螃蟹</mark>是她给的台阶——不说想你，说买了菜。紧接着那句「不回来就算了」是<mark>提前替你把拒绝说出口</mark>，说明她已经在担心被拒绝，而且不会问第二次。',
+    need:'想知道你回不回来，又不想给你压力。',
+    mood:[['昨天 19:40','关心'],['今天 10:20','试探'],['10:22','退一步']],
+    subtext:[
+      '「你爸买了螃蟹」是把想念包装成一件具体的事',
+      '「不回来就算了」是怕被拒绝，先替你说出来'
     ],
     replies:{
-      calm:[
-        {text:'回，周六下午到。螃蟹留着，我来蒸。',
-         eff:'给确定的答复和一个具体的动作，她要的就是这个', risk:'low'},
-        {text:'这周有个活要赶，周日上午回，中午在家吃。',
-         eff:'有拒绝成分，但给了替代方案和确定时间', risk:'low'}
+      base:[
+        {text:'回，周六下午到。别多想，螃蟹留着，我来蒸。',
+         eff:'给确定答复，顺手把她那句「就算了」接掉'},
+        {text:'回的回的，周六下午到家，什么都不用准备。',
+         eff:'最稳的一种，重复「回」字能立刻安她的心'}
+      ],
+      short:[
+        {text:'回，周六到，别多想。', eff:'够用，但少了点温度'},
+        {text:'回，周六下午到。', eff:'最短，适合正在忙的时候先回一句'}
+      ],
+      polite:[
+        {text:'回的回的，您别多想，我没说不回。周六下午到家。',
+         eff:'正面回应她那句「不回来就算了」'},
+        {text:'回，周六下午到。您和爸别忙，随便吃点就行。',
+         eff:'给了答复，也替他们减负'}
       ],
       humor:[
         {text:'螃蟹都买了，我哪敢不回。周六见，我带瓶酒。',
-         eff:'用玩笑接住她的台阶，同时把答复说死', risk:'low'}
+         eff:'用玩笑接住她的台阶，同时把答复说死'},
+        {text:'回，螃蟹都买了还能不回？给我留两只大的。',
+         eff:'带点撒娇，比正经回答更让她高兴'}
       ],
-      edge:{blocked:true, reason:'跟家里人较劲没有赢家。这类关系里「怼」不是选项，系统不给。'},
-      hype:{blocked:true, reason:'这是单聊。对着妈妈起哄，怎么都别扭。'}
+      edge:[
+        {text:'妈，我周六回。下次直接说想我了就行，不用先买螃蟹再说「不回来就算了」。',
+         eff:'把话挑明，但是亲昵的挑明，不是顶嘴'},
+        {text:'回。您这句「不回来就算了」我都听出委屈了，周六一定到。',
+         eff:'点破她的退让，让她知道你听懂了'}
+      ]
     }
   }
 };
@@ -606,11 +515,13 @@ const SCENARIOS = {
    状态
    ============================================================ */
 const state = {
-  sid:'s1', tab:'ref', mid:null, sc:null, style:'calm',
-  rot:{}, loading:false, timer:null, midBySid:{},
+  sid:'s1', tab:'ref', dir:'base', cache:{}, idx:{}, loading:false, timer:null,
   tags:{s1:'客户', s2:'朋友', s3:'亲人'}
 };
 const $ = id => document.getElementById(id);
+
+function session(){ return SESSIONS.find(x => x.id === state.sid); }
+function scenario(){ return session().sc ? SCENARIOS[session().sc] : null; }
 
 /* ============================================================
    会话列表
@@ -628,26 +539,17 @@ function renderSide(){
   [...document.querySelectorAll('.sitem')].forEach(el => {
     el.onclick = () => {
       state.sid = el.dataset.sid;
-      state.rot = {};
-      state.style = 'calm';
-      /* 切会话：有上次看过的就还原，没有就默认落在最后一条能参考的消息上。
-         生产环境这里只做"选中"，不自动调模型 —— 用户点了才生成。 */
-      const ss = SESSIONS.find(x => x.id === state.sid);
-      const last = ss.msgs.filter(m => m.sc).slice(-1)[0];
-      const mid = state.midBySid[state.sid] || (last && last.id) || null;
-      const mm = mid ? ss.msgs.find(m => m.id === mid) : null;
-      state.mid = mm ? mm.id : null;
-      state.sc = mm ? mm.sc : null;
+      state.dir = 'base'; state.cache = {}; state.idx = {};
       renderSide(); renderChat(); renderRef();
     };
   });
 }
 
 /* ============================================================
-   聊天
+   聊天（纯展示）
    ============================================================ */
 function renderChat(){
-  const s = SESSIONS.find(x => x.id === state.sid);
+  const s = session();
   $('chatName').textContent = s.name;
   $('chatTag').textContent = s.tag + ' · ' + (state.tags[s.id] || '未标注');
 
@@ -655,19 +557,12 @@ function renderChat(){
   s.msgs.forEach(m => {
     if (m.d) html += '<div class="day"><span>' + m.d + '</span></div>';
     html += `
-      <div class="msg ${m.self?'self':''} ${m.id===state.mid?'hl':''}">
+      <div class="msg ${m.self?'self':''}">
         <div class="mav" style="background:${m.avc}">${m.av}</div>
-        <div class="mid">
-          ${m.sc ? `<button class="refbtn" data-mid="${m.id}">回复参考</button>` : ''}
-          <div class="bubble">${m.text}</div>
-        </div>
+        <div class="mid"><div class="bubble">${m.text}</div></div>
       </div>`;
   });
   $('chat').innerHTML = html;
-
-  [...document.querySelectorAll('.refbtn')].forEach(b => {
-    b.onclick = e => { e.stopPropagation(); pickMsg(b.dataset.mid); };
-  });
   $('chat').scrollTop = $('chat').scrollHeight;
 }
 
@@ -681,179 +576,108 @@ function switchTab(name){
   $('pickPane').hidden = name !== 'pick';
   $('histPane').hidden = name !== 'hist';
   $('cfgPane').hidden  = name !== 'cfg';
-  /* 与现有实现一致：进配置页时藏掉 tab 条，避免「回复参考」看起来还是选中态 */
   document.querySelector('.ops-head .tabs').style.visibility = name === 'cfg' ? 'hidden' : 'visible';
   if (name === 'cfg') renderCfg();
 }
 
 /* ============================================================
-   回复参考
+   回复参考：先给一条通用答案，再按方向调
    ============================================================ */
-function pickMsg(mid){
-  const s = SESSIONS.find(x => x.id === state.sid);
-  const m = s.msgs.find(x => x.id === mid);
-  if (!m || !m.sc) return;
-  state.mid = mid;
-  state.sc = m.sc;
-  state.midBySid[state.sid] = mid;
-  state.style = 'calm';
-  switchTab('ref');
-  renderChat();
-  renderRef();
-}
-
 function renderRef(){
-  const s = SESSIONS.find(x => x.id === state.sid);
-  if (!state.mid){
-    const list = s.msgs.filter(m => m.sc).slice(0, 5);
-    $('refHead').innerHTML = `<div class="rh-name" style="font-size:13px">还没有指定消息</div>
-      <div class="rh-meta" style="margin-top:5px">点聊天里消息旁的「回复参考」，或从下面选一条</div>`;
-    $('refBody').innerHTML = `
-      <div class="empty">
-        <h6>选一条要回的消息</h6>
-        <p>默认会读最近 50 条消息，连同前后上下文一起分析，不只是这一句。</p>
-        <div class="recent">
-          ${list.map(m => `<button data-mid="${m.id}">${m.sender}：${m.text.slice(0, 20)}…</button>`).join('')}
-        </div>
-      </div>`;
-    [...$('refBody').querySelectorAll('.recent button')].forEach(b => {
-      b.onclick = () => pickMsg(b.dataset.mid);
-    });
+  const s = session();
+  const sc = scenario();
+  const tag = state.tags[s.id] || (sc && sc.tag) || '未标注';
+
+  if (!sc){
+    $('refTop').innerHTML = `<span class="rmeta">这个会话还没有收到消息</span>`;
+    $('refBody').innerHTML = `<div class="empty"><h6>暂无可回复的消息</h6>
+      <p>等对方发来消息，这里会直接给出回复参考。</p></div>`;
     return;
   }
 
-  const sc = SCENARIOS[state.sc];
-  const tag = state.tags[state.sid] || sc.tag;
-
-  $('refHead').innerHTML = `
-    <div class="rh-top">
-      <span class="rh-name">${sc.name}</span>
-      <button class="tagbtn" id="tagBtn">${tag} ⌄</button>
-      <span class="rh-time">${sc.time}</span>
-      <button class="rh-swap" id="swapBtn">换一条</button>
-    </div>
-    <div class="rh-quote">「${sc.quote}」</div>
-    <div class="rh-meta">已读最近 <b>${sc.ctx}</b> 条 · ${sc.span} · 共 ${s.total} 条</div>`;
+  $('refTop').innerHTML = `
+    <button class="tagbtn" id="tagBtn">${tag} ⌄</button>
+    <span class="rmeta">最新 <b>${sc.latest}</b> · 读最近
+      <select class="psel" id="pCtx">${[20,50,100].map(v=>`<option value="${v}" ${v===sc.ctx?'selected':''}>${v}</option>`).join('')}</select>
+      条 · 共 ${s.total} 条</span>`;
 
   $('tagBtn').onclick = openTagPop;
-  $('swapBtn').onclick = () => {
-    const list = SESSIONS.find(x => x.id === state.sid).msgs.filter(m => m.sc);
-    if (list.length < 2) return toast('这个会话只有一条可参考的消息');
-    const i = list.findIndex(m => m.id === state.mid);
-    pickMsg(list[(i + 1) % list.length].id);
+  $('pCtx').onchange = () => {
+    sc.ctx = +$('pCtx').value;
+    regenerate('按最近 ' + sc.ctx + ' 条重新分析');
   };
 
   if (state.loading){ skeleton(); return; }
-  renderBody(sc, tag);
+  renderBody(sc);
 }
 
-function renderBody(sc, tag){
-  const params = `
-    <div class="params">
-      <span class="plabel">上下文</span>
-      <select class="psel" id="pCtx">
-        ${[20,50,100].map(v=>`<option value="${v}" ${v===sc.ctx?'selected':''}>${v} 条</option>`).join('')}
-      </select>
-      <span class="plabel">我想达成</span>
-      <select class="psel" id="pGoal">
-        ${['自动推断','答应','拒绝','拖延','要东西','道歉','只是接话','说明成本']
-          .map(v=>`<option ${v===sc.goal?'selected':''}>${v}</option>`).join('')}
-      </select>
-    </div>`;
-
-  const mood = sc.read.mood.map((m,i) => {
-    const cur = i === sc.read.mood.length - 1;
+function renderBody(sc){
+  const mood = sc.mood.map((m,i) => {
+    const cur = i === sc.mood.length - 1;
     return `<i class="${cur?'cur':''}">${m[1]}</i>` + (cur ? '' : '<s>›</s>');
   }).join('');
 
-  $('refBody').innerHTML = params + `
+  const list = sc.replies[state.dir] || sc.replies.base;
+  const c = list[(state.idx[state.dir] || 0) % list.length];
+  const label = LABEL[state.dir] || '通用回复';
+
+  $('refBody').innerHTML = `
     <div class="an-title">局面判断</div>
-    <p class="verdict">${sc.read.verdict}</p>
+    <p class="verdict">${sc.verdict}</p>
 
     <div class="an-title">拆解</div>
-    <dl style="margin:0 0 14px">
-      <div class="kv"><dt>对方诉求</dt><dd>${sc.read.need}</dd></div>
+    <dl style="margin:0">
+      <div class="kv"><dt>对方诉求</dt><dd>${sc.need}</dd></div>
       <div class="kv"><dt>情绪走势</dt><dd><span class="mood">${mood}</span></dd></div>
       <div class="kv"><dt>潜台词</dt><dd>
-        <ul class="sub-list">${sc.read.subtext.map(x=>`<li>${x}</li>`).join('')}</ul>
+        <ul class="sub-list">${sc.subtext.map(x=>`<li>${x}</li>`).join('')}</ul>
       </dd></div>
-      <div class="kv"><dt>关系</dt><dd>${sc.read.relation.replace(/^[^·]+/, tag)}</dd></div>
     </dl>
 
-    <div class="risk-card">
-      <div class="rt">风险提示</div>
-      ${sc.risks.map(r=>`<div class="risk-item"><b>${r.point}</b><span class="arrow">→</span><span class="after">${r.effect}</span></div>`).join('')}
+    <div class="answer">
+      <div class="answer-label">${label}</div>
+      <p class="answer-text">${fillize(c.text)}</p>
+      <div class="answer-foot">
+        <span class="eff">效果：${c.eff}</span>
+        <button class="copy" id="copyBtn">复制</button>
+      </div>
     </div>
 
-    <div class="an-title">回复候选</div>
-    <div class="styles" id="styles"></div>
-    <div id="cands"></div>
-    <div style="height:8px"></div>`;
+    <div class="dirs" id="dirs">
+      <button class="dir ghost" id="againBtn">↻ 换一个</button>
+      <span class="dir-sep"></span>
+      ${DIRS.map(d => `<button class="dir ${state.dir===d.key?'on':''}" data-d="${d.key}">${d.name}</button>`).join('')}
+    </div>`;
 
-  renderStyles(sc);
-  renderCands(sc);
-
-  $('pCtx').onchange = () => {
-    const v = +$('pCtx').value;
-    sc.ctx = v;
-    $('refHead').querySelector('.rh-meta').innerHTML =
-      `已读最近 <b>${v}</b> 条 · ${sc.span} · 共 ${SESSIONS.find(x=>x.id===state.sid).total} 条`;
-    toast('按最近 ' + v + ' 条重新分析');
+  $('copyBtn').onclick = () => {
+    copyText(c.text);
+    const k = (c.text.match(/\[待填[:：][^\]]*\]/g) || []).length;
+    toast(k ? `已复制 · 还有 ${k} 处待填，别忘了改` : '已复制，去微信粘贴');
   };
-  $('pGoal').onchange = () => toast('按「' + $('pGoal').value + '」重新生成');
+  bindDirs();
 }
 
-function renderStyles(sc){
-  const box = $('styles');
-  box.innerHTML = STYLES.map(s => {
-    const blocked = !!(sc.replies[s.key] && sc.replies[s.key].blocked);
-    const cls = 'sty' + (state.style===s.key?' on':'') + (blocked?' blocked':'');
-    return `<button class="${cls}" data-style="${s.key}" title="${blocked?(sc.replies[s.key].reason||''):''}">${s.name}</button>`;
-  }).join('');
-  [...box.querySelectorAll('.sty')].forEach(b => {
-    b.onclick = () => { state.style = b.dataset.style; renderStyles(sc); renderCands(sc); };
-  });
-}
+function bindDirs(){
+  const again = $('againBtn');
+  if (!again) return;
+  again.onclick = () => {
+    if (state.loading) return;
+    state.idx[state.dir] = (state.idx[state.dir] || 0) + 1;
+    regenerate('同方向再想一条');
+  };
 
-function renderCands(sc){
-  const box = $('cands');
-  const data = sc.replies[state.style];
-  if (!data){ box.innerHTML = ''; return; }
-  if (data.blocked){
-    box.innerHTML = `<div class="blk"><div class="blk-ico">!</div>
-      <div class="blk-t">这一种没有生成</div>
-      <div class="blk-d">${data.reason}</div></div>`;
-    return;
-  }
-  const n = (state.rot[state.style] || 0) % data.length;
-  const list = data.slice(n).concat(data.slice(0, n));
-
-  box.innerHTML = list.map((c,i) => `
-    <div class="cand">
-      <p class="cand-text">${fillize(c.text)}</p>
-      <div class="cand-meta">
-        <span class="eff">${c.eff}</span>
-        <span class="badge ${c.risk}">风险${c.risk==='low'?'低':c.risk==='mid'?'中':'高'}</span>
-      </div>
-      <div class="cand-ops">
-        <button data-act="short">再短点</button>
-        <button data-act="soft">再软点</button>
-        <button data-act="bad" class="bad">不合适</button>
-        <button data-act="copy" class="copy" data-i="${i}">复制</button>
-      </div>
-    </div>`).join('');
-
-  [...box.querySelectorAll('.cand-ops button')].forEach(b => {
+  [...$('dirs').querySelectorAll('.dir[data-d]')].forEach(b => {
     b.onclick = () => {
-      const act = b.dataset.act;
-      if (act === 'copy'){
-        const t = list[+b.dataset.i].text;
-        copyText(t);
-        const k = (t.match(/\[待填[:：][^\]]*\]/g) || []).length;
-        toast(k ? `已复制 · 还有 ${k} 处待填，别忘了改` : '已复制，去微信粘贴');
-      } else if (act === 'bad'){ toast('已记录，这条不会再出现'); }
-      else if (act === 'short'){ toast('按更短的口吻重新生成'); }
-      else if (act === 'soft'){ toast('语气放软一档，重新生成'); }
+      const d = b.dataset.d;
+      if (d === state.dir || state.loading) return;
+      state.dir = d;
+      if (state.cache[d]) { renderRef(); return; }
+      state.loading = true;
+      renderRef();
+      clearTimeout(state.timer);
+      state.timer = setTimeout(() => {
+        state.loading = false; state.cache[d] = true; renderRef();
+      }, 360);
     };
   });
 }
@@ -862,16 +686,17 @@ function fillize(t){ return t.replace(/\[待填[:：]([^\]]+)\]/g, (m,p) => `<sp
 
 function skeleton(){
   $('refBody').innerHTML = `
-    <div class="sk sk-line" style="width:130px;height:9px"></div>
+    <div class="sk sk-line" style="width:110px;height:9px"></div>
     <div class="sk sk-line" style="width:100%"></div>
-    <div class="sk sk-line" style="width:96%"></div>
-    <div class="sk sk-line" style="width:72%;margin-bottom:16px"></div>
-    <div class="sk sk-line" style="width:90%"></div>
-    <div class="sk sk-line" style="width:84%;margin-bottom:16px"></div>
-    <div class="sk sk-card"></div><div class="sk sk-card"></div>`;
+    <div class="sk sk-line" style="width:94%"></div>
+    <div class="sk sk-line" style="width:62%;margin-bottom:14px"></div>
+    <div class="sk sk-line" style="width:88%"></div>
+    <div class="sk sk-line" style="width:76%;margin-bottom:14px"></div>
+    <div class="sk sk-card"></div>`;
 }
 
 function regenerate(msg){
+  state.cache = {};
   state.loading = true;
   renderRef();
   clearTimeout(state.timer);
@@ -879,11 +704,11 @@ function regenerate(msg){
     state.loading = false;
     renderRef();
     if (msg) toast(msg);
-  }, 620);
+  }, 420);
 }
 
 /* ============================================================
-   标签弹层
+   标签
    ============================================================ */
 function openTagPop(){
   const pop = $('pop');
@@ -909,11 +734,8 @@ document.addEventListener('click', e => {
   if (!e.target.closest('#pop') && !e.target.closest('#tagBtn')) $('pop').classList.remove('on');
 });
 
-/* ============================================================
-   群配置
-   ============================================================ */
 function renderCfg(){
-  const s = SESSIONS.find(x => x.id === state.sid);
+  const s = session();
   $('cfgTitle').textContent = s.name + ' · 本群配置';
   const cur = state.tags[state.sid];
   $('cfgTags').innerHTML = TAGS.map(t =>
@@ -957,13 +779,7 @@ document.querySelectorAll('.ops-head .tab').forEach(t => {
   t.onclick = () => switchTab(t.dataset.tab);
 });
 $('cfgBtn').onclick = () => switchTab(state.tab === 'cfg' ? 'ref' : 'cfg');
-$('againBtn').onclick = () => {
-  if (!state.sc) return toast('先选一条消息');
-  state.rot[state.style] = (state.rot[state.style] || 0) + 1;
-  regenerate('已换一批 · 只重跑「' + STYLES.find(s=>s.key===state.style).name + '」，省 token');
-};
 
-/* 拖动分隔条改右栏宽度 */
 (function(){
   const sp = $('splitter'), ops = $('ops');
   let drag = false;
@@ -979,10 +795,7 @@ $('againBtn').onclick = () => {
 
 document.addEventListener('keydown', e => { if (e.key === 'Escape') $('pop').classList.remove('on'); });
 
-/* 启动：默认停在最后一条可参考的消息 */
 renderSide();
-const firstSc = SESSIONS[0].msgs.filter(m => m.sc).slice(-1)[0];
-state.mid = firstSc.id; state.sc = firstSc.sc;
 renderChat();
 renderRef();
 </script>
