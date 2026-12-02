@@ -2018,7 +2018,7 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         ctx = max(10, min(100, ctx))
         dir_key = p.get("dir") if p.get("dir") in replyref.DIRS else "base"
         try:
-            seed = max(0, min(9, int(p.get("seed") or 0)))
+            seed = max(0, min(49, int(p.get("seed") or 0)))
         except (TypeError, ValueError):
             seed = 0
 
@@ -2042,7 +2042,11 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
             analysis = p.get("analysis") if isinstance(p.get("analysis"), dict) else {}
             if not (analysis.get("need") or analysis.get("verdict")):
                 raise HTTPException(400, "缺少 analysis：只重写回复时需要把已给出的判断带回来")
-            prompt = replyref.build_reply_prompt(name, items, tags, dir_key, seed, analysis)
+            # 已经给过的那几条一起喂回去，否则模型每次都在同一批说法里打转
+            raw_avoid = p.get("avoid")
+            avoid = [x for x in raw_avoid if isinstance(x, str)] if isinstance(raw_avoid, list) else []
+            prompt = replyref.build_reply_prompt(name, items, tags, dir_key, seed,
+                                                 analysis, avoid[:8])
         else:
             prompt = replyref.build_prompt(name, items, tags, dir_key, seed)
 
@@ -2066,7 +2070,7 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
             target = replyref.target_of(items) or {}
             data.update({
                 "to": {
-                    "name": ((target.get("sender") or {}).get("name") or ""),
+                    "name": replyref._short_name(((target.get("sender") or {}).get("name") or "")),
                     "time": replyref._when(target.get("seq")),
                     "group": viewer.sessions.get(sid, {}).get("type") == "room",
                 },

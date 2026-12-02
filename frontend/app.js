@@ -34,8 +34,9 @@
     nextBefore: null,
     view: "chat",
     tab: "pick",
-    // 回复参考：结构常驻，生成过一次才发请求；replies 命中就直接换，不重新请求
-    ref: { sid: null, data: null, dir: "base", seed: 0, ctx: 50, replies: {},
+    // 回复参考：结构常驻，生成过一次才发请求。
+    // cands 是「每个方向已经生成过的那些条」，换一个就往里追加，一屏内可自由回看。
+    ref: { sid: null, data: null, dir: "base", sel: 0, ctx: 50, cands: {},
            loading: false, partLoading: false, fresh: false, error: null, empty: false },
     ptab: "all",
     detail: null,
@@ -482,21 +483,14 @@
         var un = s.unread || 0;
         var mark = un > 0 ? '<span class="badge-unread">' + (un > 99 ? "99+" : un) + "</span>" : "";
         var tag = (s.type === "room" && !/群$/.test(s.name)) ? '<span class="badge-tag">群</span>' : "";
-        // 用户自己打的标签：一眼看出这是客户还是家里人，不用点进去确认。
-        // 最多露两个，多的收成 +N，否则侧栏一行放不下
-        var utag = "";
-        if (s.tags && s.tags.length) {
-          utag = s.tags.slice(0, 2).map(function (t) {
-            return '<span class="badge-tag utag">' + esc(t) + "</span>";
-          }).join("");
-          if (s.tags.length > 2) utag += '<span class="badge-tag utag">+' + (s.tags.length - 2) + "</span>";
-        }
+        // 会话标签只在「回复参考」顶部和群配置里出现。侧栏不展示：
+        // 列表本来就密，再塞两个 chip 更挤，而且那是给自己看的定性，不是列表信息
         var draft = s.draft ? " draft" : "";
         var preview = s.draft ? s.draft : (s.lastText || "");
         return '<div class="session' + on + pin + '" data-sid="' + esc(s.id) + '" role="option" aria-selected="' + (on ? "true" : "false") + '">' +
           avatarHTML(s.name, "", s.id, s.id, s.hasAvatar) +
           '<div class="s-main">' +
-            '<div class="s-row"><div class="s-name">' + esc(s.name) + tag + utag + "</div>" +
+            '<div class="s-row"><div class="s-name">' + esc(s.name) + tag + "</div>" +
             '<div class="s-time">' + (s.lastTime ? fmtListTime(s.lastTime) : "") + "</div></div>" +
             '<div class="s-row"><div class="s-prev' + draft + '">' + esc(preview) + "</div>" +
             '<div class="s-meta">' + mark + "</div></div>" +
@@ -1496,11 +1490,11 @@
   var REF_DIRS = [
     { key: "short",  name: "短一点" },
     { key: "polite", name: "客气点" },
-    { key: "humor",  name: "幽默点" },
+    { key: "eq",     name: "高情商" },
     { key: "edge",   name: "怼一点" }
   ];
   /* 卡片左上角的标签。不能拿按钮名去拼，否则会拼出「短一版」这种话 */
-  var REF_LABEL = { base: "通用回复", short: "精简版", polite: "客气版", humor: "幽默版", edge: "直说版" };
+  var REF_LABEL = { base: "通用回复", short: "精简版", polite: "客气版", eq: "高情商版", edge: "直说版" };
 
   async function refFetch(path, body) {
     var resp = await fetch(path, {
@@ -1527,9 +1521,9 @@
     var R = st.ref;
     R.sid = sid;
     R.data = null;
-    R.replies = {};       // "方向:seed" -> {text, effect}，命中就不再请求
+    R.cands = {};         // 方向 -> [已生成的回复...]，点哪条切哪条
     R.dir = "base";
-    R.seed = 0;
+    R.sel = 0;
     R.error = null;
     R.empty = false;
     R.loading = false;
@@ -1537,10 +1531,15 @@
     R.fresh = false;
   }
 
-  function refKey() { return st.ref.dir + ":" + st.ref.seed; }
+  /* 某个方向已经生成过的那几条。没有就现建一个空数组 */
+  function refCandArr(dir) {
+    var R = st.ref;
+    if (!R.cands[dir]) R.cands[dir] = [];
+    return R.cands[dir];
+  }
 
-  /* part="all"   完整生成：判断 + 拆解 + 回复
-     part="reply" 只重写回复：把已有的判断当既定前提带回去 */
+  /* part="all"   完整生成：判断 + 拆解 + 回复（会清空候选，从通用那条重来）
+     part="reply" 只重写回复：把已有的判断当既定前提带回去，新的一条追加进候选 */
   async function loadRef(opts) {
     opts = opts || {};
     var part = opts.part === "reply" ? "reply" : "all";
@@ -1550,30 +1549,31 @@
 
     if (part === "reply") {
       if (R.loading || R.partLoading) return;
-      var hit = R.replies[refKey()];
-      if (hit) {                    // 这个方向之前出过，直接换回来，不重新请求
-        R.data.reply = hit;
-        R.fresh = true;
-        renderRef();
-        return;
-      }
+      // 换了方向但那个方向还没生成过时，data.reply 可能还是上一个方向的，
+      // 请求失败就会「旧文案配新方向」，所以先清掉
+      if (!R.data) return;
       R.partLoading = true;
     } else {
       if (R.loading) return;
       R.dir = "base";               // 重新生成 = 从通用那条重来
-      R.seed = 0;
+      R.sel = 0;
       R.loading = true;
       R.data = null;
-      R.replies = {};
+      R.cands = {};
     }
     R.error = null;
     R.empty = false;
     renderRef();
 
-    var body = { session: st.current, ctx: R.ctx || 50, dir: R.dir, seed: R.seed,
+    var arr = refCandArr(R.dir);
+    var body = { session: st.current, ctx: R.ctx || 50, dir: R.dir,
+                 // seed 往后推，提示词里那句「第 N 次改稿」才有意义
+                 seed: part === "reply" ? arr.length : 0,
                  tags: refTags(), part: part };
     if (part === "reply") {
       body.analysis = { verdict: (R.data || {}).verdict || "", need: (R.data || {}).need || "" };
+      // 已经给过的一起带回去，否则模型就在同一批说法里打转
+      body.avoid = arr.map(function (c) { return c.text || ""; }).filter(Boolean);
     }
     try {
       var d = await refFetch("/api/reply-ref", body);
@@ -1581,14 +1581,19 @@
       if (d && d.empty) {
         R.data = null;
         R.empty = true;
+      } else if (!d || !d.reply) {
+        throw new Error("模型没有给出回复");
       } else if (part === "reply") {
+        arr.push(d.reply);
+        R.sel = arr.length - 1;
         R.data.reply = d.reply;
-        R.replies[refKey()] = d.reply;
-        R.fresh = true;
+        R.fresh = "reply";          // 只让回复卡淡入，判断和拆解不动
       } else {
         R.data = d;
-        R.replies[refKey()] = d.reply;
-        R.fresh = true;
+        R.cands = {};
+        R.cands[R.dir] = [d.reply];
+        R.sel = 0;
+        R.fresh = "all";
         if (typeof d.ctx === "number") R.ctx = d.ctx;
       }
     } catch (e) {
@@ -1653,16 +1658,31 @@
     var has = !!d;
     var busy = R.loading && !has;      // 整块还没有，正在生成
     var rbusy = R.partLoading && has;  // 只有回复在重写
-    /* 刚到的这一批淡入；换一个时只让回复卡淡入，上面的判断不动 */
-    function fx(ms) {
-      return R.fresh ? ' class="fade" style="animation-delay:' + ms + 'ms"' : "";
+    /* 淡入分两种。all = 刚生成一批，六块一起淡；reply = 只换了回复那条，
+       上面的判断和拆解一个字都没动 —— 不能跟着闪，否则看着像重算了一遍。
+
+       注意：这里返回的是整段 class 属性，必须把原类名一起带进去。
+       以前写成 '<p class="verdict"' + fx() 会拼出两个 class 属性，
+       浏览器只认第一个，动画从来没生效过；反而是没有原类名的 dd 在闪 ——
+       用户看到的「拆解跟着刷新」就是这么来的。 */
+    function fx(ms, base) {
+      var on = R.fresh === "all";
+      if (!on && !base) return "";
+      return ' class="' + (base || "") + (on ? " fade" : "") + '"' +
+        (on ? ' style="animation-delay:' + ms + 'ms"' : "");
+    }
+    function fxR(ms, base) {
+      var on = !!R.fresh;
+      if (!on && !base) return "";
+      return ' class="' + (base || "") + (on ? " fade" : "") + '"' +
+        (on ? ' style="animation-delay:' + ms + 'ms"' : "");
     }
     var idleHint = R.empty ? "—" : "待生成";
 
     /* 局面判断 */
     var verdict;
     if (has) {
-      verdict = '<p class="verdict"' + fx(0) + ">" + fillize(d.verdict || "—") + "</p>";
+      verdict = '<p' + fx(0, "verdict") + ">" + fillize(d.verdict || "—") + "</p>";
     } else if (busy) {
       verdict = '<p class="verdict">' + refSk("100%") + refSk("91%") + refSk("52%") + "</p>";
     } else if (R.error) {
@@ -1691,27 +1711,36 @@
 
     /* 回复卡 */
     var reply = (d && d.reply) || {};
+    var arr = refCandArr(R.dir);
     var to = (d && d.to && d.to.name)
       ? '<span class="ans-to">回 ' + (d.to.group ? "@" : "") + esc(d.to.name) + "</span>" : "";
     var ansBody;
     if (has && !rbusy) {
-      ansBody = '<p class="ans-text"' + fx(200) + ">" + fillize(reply.text || "—") + "</p>" +
-        '<div class="ans-foot"' + fx(240) + ">" +
-          '<span class="eff">效果：' + esc(reply.effect || "—") + "</span>" +
+      ansBody = '<p' + fxR(200, "ans-text") + ">" + fillize(reply.text || "—") + "</p>" +
+        '<div class="ans-foot">' +
+          (arr.length > 1 ? '<span class="ans-idx">' + (R.sel + 1) + " / " + arr.length + "</span>" : "") +
           '<button class="ans-copy" type="button" data-refcopy>复制</button></div>';
     } else if (rbusy) {
       ansBody = '<p class="ans-text">' + refSk("100%") + refSk("84%") + "</p>" +
-        '<div class="ans-foot"><span class="eff">' + refSk("44%") + "</span>" +
-        '<button class="ans-copy" type="button" disabled>复制</button></div>';
+        '<div class="ans-foot"><button class="ans-copy" type="button" disabled>复制</button></div>';
     } else if (busy) {
       ansBody = '<p class="ans-text">' + refSk("100%") + refSk("88%") + "</p>" +
-        '<div class="ans-foot"><span class="eff">' + refSk("40%") + "</span>" +
-        '<button class="ans-copy" type="button" disabled>复制</button></div>';
+        '<div class="ans-foot"><button class="ans-copy" type="button" disabled>复制</button></div>';
     } else {
       ansBody = '<p class="ans-text">' + refWait(R.empty ? "—" : "待生成") + "</p>" +
-        '<div class="ans-foot"><span class="eff">效果：—</span>' +
-        '<button class="ans-copy" type="button" disabled>复制</button></div>';
+        '<div class="ans-foot"><button class="ans-copy" type="button" disabled>复制</button></div>';
     }
+
+    /* 生成过的都列在下面，点哪条切哪条。只有一条时不占地方 */
+    var candsHTML = arr.length > 1
+      ? '<div class="cands">' +
+          '<div class="cands-h">已生成 ' + arr.length + " 条" + (rbusy ? "，正在生成下一条…" : "") + "</div>" +
+          arr.map(function (c, i) {
+            return '<button class="cand' + (i === R.sel ? " on" : "") + '" type="button" data-cand="' + i + '">' +
+              "<i>" + (i + 1) + "</i><span>" + esc(c.text || "") + "</span></button>";
+          }).join("") +
+        "</div>"
+      : "";
 
     /* 还没生成：给一个主按钮；生成过：换成方向键 */
     var tail;
@@ -1741,7 +1770,7 @@
       '<div class="answer">' +
         '<div class="ans-head"><span class="ans-label">' + (REF_LABEL[R.dir] || "通用回复") + "</span>" + to + "</div>" +
         ansBody +
-      "</div>" + tail;
+      "</div>" + candsHTML + tail;
   }
 
   function renderRef() {
@@ -1781,8 +1810,7 @@
     var again = body.querySelector("[data-refagain]");
     if (again) again.addEventListener("click", function () {
       if (st.ref.loading || st.ref.partLoading) return;
-      // 固定两条循环：再点一次回到第一条，不无限请求也不无限烧 token
-      st.ref.seed = st.ref.seed ? 0 : 1;
+      // 每次都真生成新的一条，追加进候选，旧的留在下面随时能点回去
       loadRef({ part: "reply" });
     });
 
@@ -1792,8 +1820,31 @@
         var d = b.dataset.refdir;
         if (d === st.ref.dir) return;
         st.ref.dir = d;
-        st.ref.seed = 0;
-        loadRef({ part: "reply" });
+        var arr = st.ref.cands[d] || [];
+        if (arr.length) {
+          // 这个方向生成过：直接切回最后那条，不花钱
+          st.ref.sel = arr.length - 1;
+          st.ref.data.reply = arr[st.ref.sel];
+          st.ref.fresh = "reply";
+          renderRef();
+        } else {
+          st.ref.sel = 0;
+          st.ref.data.reply = null;   // 别让上一个方向的话顶着新方向的名字
+          loadRef({ part: "reply" });
+        }
+      });
+    });
+
+    Array.prototype.forEach.call(body.querySelectorAll("[data-cand]"), function (b) {
+      b.addEventListener("click", function () {
+        if (st.ref.loading || st.ref.partLoading) return;
+        var i = Number(b.dataset.cand);
+        var list = st.ref.cands[st.ref.dir] || [];
+        if (!list[i] || i === st.ref.sel) return;
+        st.ref.sel = i;
+        st.ref.data.reply = list[i];
+        st.ref.fresh = "reply";
+        renderRef();
       });
     });
   }
@@ -2241,7 +2292,8 @@
       if (cur) cur.tags = vals.tags.slice();
       renderSessions();
       // 标签/模型/提示词都可能变，缓存的回复参考已经不成立了，下次进 tab 重新生成
-      st.ref.replies = {};
+      st.ref.cands = {};
+      st.ref.sel = 0;
       st.ref.sid = null;
       if (!quiet) toast("本群配置已保存");
       return true;
@@ -2264,7 +2316,8 @@
     try {
       await cfgFetch("/api/group-config/reset", { sid: st.current });
       toast("已重置为跟随全局");
-      st.ref.replies = {};
+      st.ref.cands = {};
+      st.ref.sel = 0;
       st.ref.sid = null;
       await fillCfg();               // 后端重置时一并删掉了这个群的定时任务
     } catch (e) { toast("重置失败：" + e.message); }

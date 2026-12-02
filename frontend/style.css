@@ -1193,7 +1193,8 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .ref-pane .ans-text{margin:0;font-size:var(--fs-md);line-height:1.78;color:var(--text)}
 .ref-pane .ans-foot{display:flex;align-items:center;gap:8px;margin-top:9px;padding-top:8px;
   border-top:1px solid var(--accent-line)}
-.ref-pane .ans-foot .eff{flex:1;font-size:var(--fs-2xs);color:var(--text-2);line-height:1.5}
+/* 底栏只剩序号和复制：序号占左侧，复制靠右 */
+.ref-pane .ans-idx{flex:1;font-size:var(--fs-2xs);color:var(--text-3);white-space:nowrap}
 .ans-copy{flex:0 0 auto;font-size:var(--fs-xs);color:#fff;background:var(--accent);
   border-radius:6px;padding:4px 12px;font-weight:600}
 .ans-copy:hover{filter:brightness(1.06)}
@@ -1221,6 +1222,19 @@ input[type=range]::-moz-range-thumb{width:13px;height:13px;border-radius:50%;bac
 .dir:disabled{opacity:.5;cursor:default}
 .dir:disabled:hover{border-color:var(--line-strong);color:var(--text-2);background:var(--card)}
 .dir-sep{width:1px;height:14px;background:var(--line-strong);margin:0 2px}
+
+/* 已生成的候选：一条一行，点哪条切哪条。只留一行字，不展开 —— 全文在上面卡里 */
+.cands{margin-top:12px;padding-top:8px;border-top:1px dashed var(--line)}
+.cands-h{font-size:var(--fs-2xs);color:var(--text-3);margin-bottom:5px}
+.cand{display:flex;align-items:baseline;gap:7px;width:100%;text-align:left;padding:5px 8px;
+  border-radius:6px;border:1px solid transparent;background:none;color:var(--text-2);
+  font-size:var(--fs-xs);line-height:1.5;cursor:pointer;transition:background .12s}
+.cand i{flex:0 0 13px;font-style:normal;font-size:10px;color:var(--text-3);
+  font-variant-numeric:tabular-nums;text-align:right}
+.cand span{flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.cand:hover{background:var(--chip);color:var(--text)}
+.cand.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent-ink);font-weight:600}
+.cand.on i{color:var(--accent-ink)}
 
 /* 群配置里的标签 chip（多选） */
 .tag-grid{display:flex;flex-wrap:wrap;gap:5px}

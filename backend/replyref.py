@@ -18,9 +18,12 @@ import time
 # 方向 → 追加给模型的一句话。key 必须和前端一致。
 DIRS = {
     "base":   "常规回复：把话接住，给个明确态度即可",
-    "short":  "更短：压到 1~2 句，但不能砍掉关键信息（时间、交付物、结论）",
-    "polite": "更客气：先接住情绪再给动作，加敬语；姿态低但不卑微，不许认没做过的事",
-    "humor":  "更幽默：自嘲或荒诞，落点在事情上；不拿对方的特征开玩笑；对方在气头上就别硬开玩笑",
+    "short":  "更短：压到一句话，但不能砍掉关键信息（时间、交付物、结论）",
+    "polite": "更客气：先接住对方情绪再给动作，加敬语；姿态低但不卑微，不许认没做过的事",
+    # 原来是 humor。幽默是个很窄的解法：客户在气头上、领导问责时，逗乐是错的。
+    # 高情商是可操作的手法，所以按钮换掉，提示词按手法写，不按情绪写。
+    "eq":     "高情商：先接住对方的情绪或立场，再给回应。给足台阶，用他能接住的说法"
+              "把自己的界限说完；不反问、不辩解、不说教，收尾别留下让对方必须再回一句的压力",
     "edge":   "更直接：用事实反打或逻辑反问；攻击观点不攻击人，不翻旧账，不给人贴标签",
 }
 
@@ -78,6 +81,20 @@ def _line(item: dict) -> str:
     return f"[{when}] {who}：{text}"
 
 
+def _short_name(raw) -> str:
+    """群昵称常是「昵称 | 备注」拼起来的，@ 的时候只该用前半截。
+
+    不处理的话，一条 40 字的回复里 20 个字全花在称呼上。
+    """
+    s = str(raw or "").strip()
+    for sep in ("|", "｜"):
+        if sep in s:
+            head = s.split(sep)[0].strip()
+            if head and len(head) <= 12:
+                return head
+    return s
+
+
 def target_of(items: list[dict]) -> dict | None:
     """要回的那条 = 最后一条不是自己发的消息。
 
@@ -93,7 +110,7 @@ def build_prompt(session_name: str, items: list[dict], tags,
                  dir_key: str = "base", seed: int = 0) -> str:
     """拼提示词。结构固定，方便模型对齐，也方便出问题时逐段排查。"""
     target = target_of(items)
-    who = ((target or {}).get("sender") or {}).get("name") or "对方"
+    who = _short_name(((target or {}).get("sender") or {}).get("name")) or "对方"
     lines = "\n".join(_line(m) for m in items)
     hint = DIRS.get(dir_key) or DIRS["base"]
     seed_hint = ""
@@ -119,35 +136,50 @@ def build_prompt(session_name: str, items: list[dict], tags,
         '  "need": "对方真正想要什么，一句话",\n'
         '  "mood": [{"t": "10-01 16:20", "label": "催"}],\n'
         '  "subtext": ["最多两条潜台词，没有就给空数组"],\n'
-        '  "reply": {"text": "可以直接发出去的中文回复", "effect": "这句发出去会发生什么，一句话"}\n'
+        '  "reply": {"text": "可以直接复制发出去的那一句话"}\n'
         "}\n\n"
         "硬性要求：\n"
-        "1. reply 只能有一条，不要给多个方案，不要编号，不要加解释\n"
-        "2. 时间 / 金额 / 承诺 / 结论这类具体事实，一律写成 [待填:说明]，不要编\n"
-        f"3. 方向：{hint}\n"
-        "4. 群聊里 reply 开头带 @对方名字；单聊不用带\n"
-        "5. 不写「我确认过」「数据显示」这类替用户背书的话\n"
-        "6. 不评价对方人品，只说事\n"
-        "7. mood 给 2~4 段，按时间从早到晚，最后一段是现在的状态\n"
+        "1. reply 只写发出去的那句话：不要编号、不要解释理由、不要写「这样既…又能…」、"
+        "不要加括号补充，也不要自评\n"
+        "2. 群聊 40 字以内，单聊 60 字以内。宁短不长，别为了客气凑字数\n"
+        "3. 时间 / 金额 / 承诺 / 结论这类具体事实，一律写成 [待填:说明]，不要编\n"
+        f"4. 方向：{hint}\n"
+        "5. 群聊里 reply 开头带 @对方名字；单聊不用带\n"
+        "6. 不写「我确认过」「数据显示」这类替用户背书的话\n"
+        "7. 不评价对方人品，只说事\n"
+        "8. mood 给 2~4 段，按时间从早到晚，最后一段是现在的状态\n"
     )
 
 
 def build_reply_prompt(session_name: str, items: list[dict], tags,
                        dir_key: str = "base", seed: int = 0,
-                       analysis: dict | None = None) -> str:
+                       analysis: dict | None = None,
+                       avoid: list | None = None) -> str:
     """只重写回复，不重新判断局面。
 
-    判断和拆解是一次定下来的：用户点「幽默点」想换的是说法，不是让你
+    判断和拆解是一次定下来的：用户点「高情商」想换的是说法，不是让你
     把刚才那个判断推翻。所以这里把已经给出的判断当既定前提喂回去。
+
+    avoid 是这一屏里已经给过的几条。不给它，模型每次都在同一批说法里
+    打转 —— 用户看到的就是「点了五次，来回就那两个答案」。
     """
     target = target_of(items)
-    who = ((target or {}).get("sender") or {}).get("name") or "对方"
+    who = _short_name(((target or {}).get("sender") or {}).get("name")) or "对方"
     lines = "\n".join(_line(m) for m in items)
     hint = DIRS.get(dir_key) or DIRS["base"]
     seed_hint = ""
     if seed:
-        seed_hint = ("这是第 " + str(seed + 1) + " 次改稿：换一种说法，"
+        seed_hint = ("\n这是第 " + str(seed + 1) + " 次改稿：换一种说法，"
                      "开头和句式都要和上一版不同，别套同一个模板。\n")
+    seen = [str(x).strip() for x in (avoid or []) if str(x).strip()][-8:]
+    avoid_block = ""
+    if seen:
+        avoid_block = (
+            "下面这些是已经给过的版本。这次必须换一个切入角度（换回应重点、换语气、"
+            "换句子的落点），不能只改几个字的顺序：\n"
+            + "\n".join("- " + x[:150] for x in seen)
+            + "\n\n"
+        )
     tag_text = "、".join(str(t).strip() for t in (tags or []) if str(t).strip()) or "（未标注）"
     a = analysis or {}
 
@@ -162,16 +194,19 @@ def build_reply_prompt(session_name: str, items: list[dict], tags,
         f"标签含义：{_tag_hint(tags)}\n"
         f"方向：{hint}\n"
         f"{seed_hint}\n"
+        f"{avoid_block}"
         "【聊天记录】\n"
         f"{lines}\n\n"
         "只输出这个 JSON，不要 markdown 代码块，不要多余的字：\n"
-        '{"reply": {"text": "可以直接发出去的中文回复", "effect": "这句发出去会发生什么，一句话"}}\n\n'
+        '{"reply": {"text": "可以直接复制发出去的那一句话"}}\n\n'
         "硬性要求：\n"
-        "1. reply 只能有一条，不要给多个方案，不要编号，不要加解释\n"
-        "2. 时间 / 金额 / 承诺 / 结论这类具体事实，一律写成 [待填:说明]，不要编\n"
-        "3. 群聊里 reply 开头带 @对方名字；单聊不用带\n"
-        "4. 不写「我确认过」「数据显示」这类替用户背书的话\n"
-        "5. 不评价对方人品，只说事\n"
+        "1. reply 只写发出去的那句话：不要编号、不要解释理由、不要写「这样既…又能…」、"
+        "不要加括号补充，也不要自评\n"
+        "2. 群聊 40 字以内，单聊 60 字以内。宁短不长，别为了客气凑字数\n"
+        "3. 时间 / 金额 / 承诺 / 结论这类具体事实，一律写成 [待填:说明]，不要编\n"
+        "4. 群聊里 reply 开头带 @对方名字；单聊不用带\n"
+        "5. 不写「我确认过」「数据显示」这类替用户背书的话\n"
+        "6. 不评价对方人品，只说事\n"
     )
 
 
@@ -206,7 +241,7 @@ def parse(text: str) -> dict:
 
     reply = obj.get("reply")
     if isinstance(reply, str):
-        reply = {"text": reply, "effect": ""}
+        reply = {"text": reply}
     if not isinstance(reply, dict) or not str(reply.get("text") or "").strip():
         raise ValueError("模型没有给出回复内容")
 
@@ -224,7 +259,7 @@ def parse(text: str) -> dict:
         "need": _s(obj.get("need"), 200),
         "mood": mood,
         "subtext": sub,
-        "reply": {"text": _s(reply.get("text"), 600), "effect": _s(reply.get("effect"), 200)},
+        "reply": {"text": _s(reply.get("text"), 400)},
     }
 
 
@@ -233,8 +268,7 @@ def parse_reply(text: str) -> dict:
     obj = _loads(text)
     reply = obj.get("reply")
     if isinstance(reply, str):
-        reply = {"text": reply, "effect": ""}
+        reply = {"text": reply}
     if not isinstance(reply, dict) or not str(reply.get("text") or "").strip():
         raise ValueError("模型没有给出回复内容")
-    return {"reply": {"text": str(reply.get("text")).strip()[:600],
-                      "effect": str(reply.get("effect") or "").strip()[:200]}}
+    return {"reply": {"text": str(reply.get("text")).strip()[:400]}}
