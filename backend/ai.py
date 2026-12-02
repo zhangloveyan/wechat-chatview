@@ -357,10 +357,14 @@ def _endpoint(base: str) -> str:
 
 
 def call_model(prompt: str, cfg: dict | None = None, timeout: float | None = None,
-               json_mode: bool = False) -> dict:
+               json_mode: bool = False, system: str | None = None,
+               temperature: float | None = None) -> dict:
     """调用 /chat/completions，返回 {text, model, usage, ms}。
 
     json_mode 只作为调用方的意图标记，当前不发送 response_format —— 见函数内注释。
+    system / temperature 给「回复参考」这种和总结性质完全不同的任务用：
+    总结要「整理助手 + 低温」，替人说话要「你就是用户 + 高温」，共用一套会互相拖累。
+    不传就沿用默认值，总结那边不受影响。
     """
     cfg = cfg or load_config()
     key = (cfg.get("apiKey") or "").strip()
@@ -375,10 +379,11 @@ def call_model(prompt: str, cfg: dict | None = None, timeout: float | None = Non
     body = {
         "model": model,
         "messages": [
-            {"role": "system", "content": SYSTEM_PROMPT},
+            {"role": "system", "content": system or SYSTEM_PROMPT},
             {"role": "user", "content": prompt},
         ],
-        "temperature": float(cfg.get("temperature", 0.3)),
+        "temperature": float(temperature if temperature is not None
+                             else cfg.get("temperature", 0.3)),
         "stream": False,
     }
     # 不再发 response_format。实测这个服务商开了之后偶尔会把参数本身当内容返回

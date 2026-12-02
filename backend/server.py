@@ -2038,42 +2038,62 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
         # 请求里带的标签优先（前端刚从群配置读出来），没有就用生效配置里的
         tags = groupcfg.clean_tags(p.get("tags")) or (eff.get("tags") or [])
         name = viewer.sessions.get(sid, {}).get("name") or sid
+        group = viewer.sessions.get(sid, {}).get("type") == "room"
+        target = replyref.target_of(items) or {}
+        to_name = replyref._short_name(((target.get("sender") or {}).get("name") or ""))
 
+        avoid = []
         if part == "reply":
             analysis = p.get("analysis") if isinstance(p.get("analysis"), dict) else {}
             if not (analysis.get("need") or analysis.get("verdict")):
                 raise HTTPException(400, "缺少 analysis：只重写回复时需要把已给出的判断带回来")
             # 已经给过的那几条一起喂回去，否则模型每次都在同一批说法里打转
             raw_avoid = p.get("avoid")
-            avoid = [x for x in raw_avoid if isinstance(x, str)] if isinstance(raw_avoid, list) else []
+            avoid = [x for x in raw_avoid if isinstance(x, str)][:8] if isinstance(raw_avoid, list) else []
             prompt = replyref.build_reply_prompt(name, items, tags, dir_key, seed,
-                                                 analysis, avoid[:8])
+                                                 analysis, avoid, group=group)
         else:
-            prompt = replyref.build_prompt(name, items, tags, dir_key, seed)
+            prompt = replyref.build_prompt(name, items, tags, dir_key, seed, group=group)
+
+        parse_fn = replyref.parse_reply if part == "reply" else replyref.parse
+        temp = replyref.TEMP_REPLY if part == "reply" else replyref.TEMP_ALL
+        cfg = model_cfg(eff.get("modelId") or "")
+
+        def _run(pr):
+            o = ai.call_model(pr, cfg=cfg, json_mode=True,
+                              system=replyref.SYSTEM, temperature=temp)
+            return o, parse_fn(o["text"])
 
         try:
-            out = ai.call_model(prompt, cfg=model_cfg(eff.get("modelId") or ""),
-                                json_mode=True)
+            out, data = _run(prompt)
+            # 坏词 / 超长 / 和上一版雷同由代码查，命中就带原因重写一次。
+            # 只重试一次：第二版还不行也照样给出去，别让用户干等。
+            probs = replyref.check(data["reply"]["text"], dir_key, group, avoid)
+            if probs:
+                log(f"[ref] 首版不合格，重试：{'；'.join(probs)}")
+                try:
+                    out2, data2 = _run(replyref.retry_prompt(prompt, data["reply"]["text"], probs))
+                    out2["ms"] += out["ms"]
+                    out, data = out2, data2
+                except (ai.AIError, ValueError) as exc:
+                    log.warn(f"[ref] 重试失败，沿用首版：{exc}")
         except ai.AIError as exc:
             log.warn(f"[ref] 失败 {exc.code}: {exc.message}")
             return JSONResponse({"error": exc.code, "message": exc.message},
                                 status_code=exc.status, headers=PRIVATE_HEADERS)
-
-        try:
-            data = replyref.parse_reply(out["text"]) if part == "reply" else replyref.parse(out["text"])
         except ValueError as exc:
             log.warn(f"[ref] 解析失败：{exc}")
             return JSONResponse({"error": "bad_json", "message": str(exc)},
                                 status_code=502, headers=PRIVATE_HEADERS)
 
+        data["reply"]["text"] = replyref.with_at(data["reply"]["text"], to_name, group)
         data.update({"tags": tags, "model": out["model"], "ms": out["ms"]})
         if part == "all":
-            target = replyref.target_of(items) or {}
             data.update({
                 "to": {
-                    "name": replyref._short_name(((target.get("sender") or {}).get("name") or "")),
+                    "name": to_name,
                     "time": replyref._when(target.get("seq")),
-                    "group": viewer.sessions.get(sid, {}).get("type") == "room",
+                    "group": group,
                 },
                 "ctx": len(items),
                 "total": got.get("total", 0),
