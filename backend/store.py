@@ -11,8 +11,10 @@
 """
 from __future__ import annotations
 
+import html
 import json
 import os
+import re
 import threading
 import time
 from datetime import datetime, timedelta
@@ -49,11 +51,85 @@ def _write(path: Path, data) -> None:
 
 
 # ---------------------------------------------------------------- 汇总结果
-def list_results(sid: str = "", q: str = "", page: int = 1, size: int = 20) -> dict:
+# HTML 标签。要求后面跟着 >，所以「A<B」这种纯比较不会被误剥。
+_TAG = re.compile(r"<[^>]+>")
+
+
+def _json_text(obj) -> str:
+    """把一个 JSON 对象里所有字符串值拼起来，丢掉 key。"""
+    if isinstance(obj, str):
+        return obj
+    if isinstance(obj, dict):
+        return "\n".join(_json_text(v) for v in obj.values())
+    if isinstance(obj, (list, tuple)):
+        return "\n".join(_json_text(v) for v in obj)
+    return ""
+
+
+def _plain(body: str) -> str:
+    """记录正文剥成纯文本，只留给 kw 做内容匹配。
+
+    body 现在有两种形态，而且历史上两种都存过：
+      - 新记录：模型原文，是个 JSON 串（{"conclusion": [...], "groups": [...]}）
+      - 老记录：已经渲染好的 HTML 片段
+    直接拿原文去匹配会搜出一堆噪音：实测搜 div / span / class 各命中 12~13 条，
+    搜 concl 命中 13 条 —— 命中的全是标签名和 JSON 字段名，不是用户想找的内容。
+    所以这里先归一成纯文本：JSON 只取值不取 key，HTML 剥标签，最后反转义实体。
+    """
+    s = (body or "").strip()
+    if not s:
+        return ""
+    if s[0] in "[{":
+        try:
+            s = _json_text(json.loads(s))
+        except ValueError:
+            pass          # 脏 JSON 就当普通文本处理，不至于整条搜不到
+    s = html.unescape(_TAG.sub(" ", s))
+    return " ".join(s.split())     # 压掉换行和连续空格，免得 kw 里带空格时对不上
+
+
+def _hay(rec: dict) -> str:
+    """这条记录里可以被 kw 搜到的文本。
+
+    **只有正文**。会话名曾经也放进来，但历史列表本来就按 sid 限死在一个群里，
+    所有记录的 name 完全相同 —— 搜群名等于全选（实测 23 条全命中），
+    看起来像搜索没生效。跨群按群名找记录是「汇总中心」的事，那边用 q。
+
+    date / range / model 也不进索引：日期有日历选择框，范围（今日/昨日）
+    和模型不是用户会拿去搜的东西，放进来只会让结果变脏。
+    """
+    return _plain(str(rec.get("body") or "")).lower()
+
+
+def _rec_day(rec: dict) -> str:
+    """这条记录落在哪一天，返回 YYYY-MM-DD（本地时区）。比不出来时返回空串。
+
+    以 ts 为准。date 字段历史上存过两种写法（"2026-11-30"、"11月30日"），
+    只有前一种能直接拿来比，所以只把它当 ts 缺失时的兜底，
+    而且长度和分隔符都要对上才认 —— 宁可这条筛不出来，也不要筛错一天。
+    """
+    try:
+        return datetime.fromtimestamp(int(str(rec.get("ts"))) / 1000).strftime("%Y-%m-%d")
+    except (TypeError, ValueError, OSError, OverflowError):
+        d = str(rec.get("date") or "")
+        return d if len(d) == 10 and d[4] == "-" and d[7] == "-" else ""
+
+
+def list_results(sid: str = "", q: str = "", page: int = 1, size: int = 20,
+                 kw: str = "", day: str = "") -> dict:
     """分页取汇总结果，按 ts 倒序。返回 {items, total, page, size}。
 
     前端用 page * size < total 判断有没有下一页。
     翻页期间插入新记录会让下一页重复出现一条，前端按 id 去重即可，不会漏。
+
+    q 和 kw 是两种搜索，别混：
+      q  按会话名搜（顶部「汇总中心」跨群列表用）
+      kw 按正文内容搜（本群历史里的搜索框用）。历史里 sid 已经把群定死了，
+         q 永远命中不了什么，得用 kw。索引只有正文，会话名不参与 ——
+         理由见 _hay。
+
+    day 是按生成日期筛（YYYY-MM-DD）。它和 kw 是**同时生效**的：
+    两个都给就是「那天生成、且内容里有这个词」的交集。
     """
     got = _read(RESULTS_PATH, [])
     if not isinstance(got, list):
@@ -64,11 +140,18 @@ def list_results(sid: str = "", q: str = "", page: int = 1, size: int = 20) -> d
     q = (q or "").strip().lower()
     if q:
         got = [r for r in got if q in str(r.get("name") or "").lower()]
+    kw = (kw or "").strip().lower()
+    if kw:
+        got = [r for r in got if kw in _hay(r)]
+    day = (day or "").strip()
+    if day:
+        got = [r for r in got if _rec_day(r) == day]
     got.sort(key=lambda r: r.get("ts", 0), reverse=True)
     page = max(1, page)
     size = max(1, size)
     start = (page - 1) * size
     return {"items": got[start:start + size], "total": len(got), "page": page, "size": size}
+
 
 
 def add_result(rec: dict) -> dict:

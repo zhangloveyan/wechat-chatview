@@ -2310,10 +2310,19 @@ def create_app(cache: Path = CACHE, source: Path | None = None,
     @app.get("/api/results")
     def results_get(sid: str = Query(default="", max_length=256),
                     q: str = Query(default="", max_length=100),
+                    kw: str = Query(default="", max_length=100),
+                    day: str = Query(default="", pattern=r"^(\d{4}-\d{2}-\d{2})?$"),
                     page: int = Query(default=1, ge=1),
                     size: int = Query(default=20, ge=1, le=100)):
-        """分页：{items, total, page, size}。sid 限定某个会话，q 按会话名搜索。"""
-        return JSONResponse(store.list_results(sid, q, page, size), headers=PRIVATE_HEADERS)
+        """分页：{items, total, page, size}。
+
+        sid 限定某个会话，q 按会话名搜索（汇总中心用），
+        kw 按本群历史的内容搜索（历史面板用，搜标题等价于搜正文第一行）。
+        kw 只匹配正文，不含会话名 —— 本群里会话名是常量，带上就等于搜什么都全命中。
+        day 按生成日期筛，和 kw 同时生效（交集），格式 2026-12-02。
+        """
+        return JSONResponse(store.list_results(sid, q, page, size, kw, day),
+                            headers=PRIVATE_HEADERS)
 
     @app.post("/api/results")
     def results_add(payload: dict):
