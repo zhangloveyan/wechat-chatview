@@ -275,6 +275,8 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .tbtn:hover{border-color:var(--accent-line);color:var(--accent-ink)}
 .tbtn.on{background:var(--accent-soft);border-color:var(--accent-line);color:var(--accent-ink);font-weight:500}
 .tbtn.placeholder{border-style:dashed}
+/* 历史：跟上面几个不是一类 —— 它们筛消息，历史是换一屏。拉到最右 + 虚线，一眼看得出区别 */
+.tbtn.hist{margin-left:auto;border-style:dashed}
 
 .stat-row{display:flex;align-items:center;justify-content:space-between;gap:8px}
 .stat-row .sr-l{display:flex;align-items:baseline;gap:3px;min-width:0}
@@ -297,6 +299,19 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .btn-primary:disabled{opacity:.45;box-shadow:none;cursor:not-allowed;filter:none}
 
 .res-sec{flex:0 0 auto;display:flex;flex-direction:column;border-top:1px solid var(--line);padding-top:9px}
+
+/* ===== 历史态（「汇总日报」这一屏的第二种样子） =====
+   进历史后筛选行 / 已选统计 / 生成按钮 / 最近一次结果全部 hidden，
+   只剩这一行头部 + 搜索框 + 列表。头部第一项是返回键 ——
+   筛选行整行都不显示了，出口必须留在这里。 */
+.hist-top{display:flex;align-items:center;gap:8px;flex:0 0 auto}
+.hist-back{height:26px;padding:0 8px;border-radius:6px;font-size:var(--fs-sm);color:var(--text-2);transition:background .12s,color .12s}
+.hist-back:hover{background:var(--chip);color:var(--text)}
+.hist-title{font-size:var(--fs-sm);font-weight:500;color:var(--text)}
+.hist-count{margin-left:auto;font-size:var(--fs-2xs);color:var(--text-3);white-space:nowrap}
+/* 列表自己滚，头部和搜索框固定 —— 否则翻到第二十条时「‹ 返回」跟着滚没了 */
+#histBody{flex:1 1 auto;min-height:0;overflow-y:auto}
+#histBody .sum-toolbar{margin-bottom:8px}
 
 /* ===== 总结记录卡片：最近一次结果、历史、汇总中心共用 =====
    结构见 app.js 的 resultCard()。三处只有两种外观：
@@ -414,6 +429,10 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .cal-d.sel{background:var(--accent);color:#fff;font-weight:600}
 .cal-d.sel::after{background:#fff !important}
 .cal-d.has::after{content:"";position:absolute;bottom:2px;left:50%;transform:translateX(-50%);width:3px;height:3px;border-radius:50%;background:var(--accent)}
+/* 历史日历底部的「清除日期」：选过某天才出现 */
+.cal-clear{display:block;width:100%;margin-top:7px;padding-top:7px;border-top:1px solid var(--line);
+  font-size:var(--fs-2xs);color:var(--text-3);text-align:center}
+.cal-clear:hover{color:var(--accent-ink)}
 
 /* ============ 全屏页 ============ */
 .page{flex:1;min-width:0;display:flex;flex-direction:column;overflow:hidden;background:var(--bg)}
@@ -430,6 +449,11 @@ code{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:var(--fs-xs);ba
 .page-inner{max-width:900px}
 
 .sum-toolbar{display:flex;align-items:center;gap:8px;margin-bottom:12px;flex-wrap:wrap}
+/* 历史里的日期按钮：高度跟旁边的输入框对齐（.tbtn 是 32，输入框 33） */
+.hist-day{height:33px;flex:0 0 auto}
+/* 这一行在 #pickPane 里，pane 自己有 9px 的 gap；.sum-toolbar 默认还带 12px
+   下边距，叠起来比别处空一截。这里抹掉，让间距和其它区块一致。 */
+.hist-q{margin-bottom:0}
 .sum-search{flex:1;min-width:160px;height:33px;border:1px solid var(--line);border-radius:7px;background:var(--card);color:var(--text);font-size:var(--fs-sm);padding:0 9px;outline:0}
 .sum-search:focus{border-color:var(--accent-line)}
 .sum-hint{font-size:var(--fs-2xs);color:var(--text-3);white-space:nowrap}

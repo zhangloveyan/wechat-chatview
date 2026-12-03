@@ -23,7 +23,8 @@
     range: {},         // sid -> {from,to,label,day}
     // 总结记录不在前端存全量：各区域进入时从接口取，翻页走接口（见 fetchResults）
     latest: { sid: null, rec: null, loading: false, error: false },       // 最近一次结果（当前会话）
-    hist: { sid: null, items: [], total: 0, page: 0, loading: false, error: false },
+    hist: { sid: null, kw: "", day: "", items: [], total: 0, page: 0, loading: false, error: false },
+    histMode: false,   // 「汇总日报」这一屏是否切到了历史（不是 tab，是这一屏里的一个状态）
     sum: { q: "", items: [], total: 0, page: 0, loading: false, error: false },
     tasks: [],
     cfg: {},           // sid -> 本群配置
@@ -64,6 +65,12 @@
   function dayKey(t) { var d = new Date(t); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); }
   function todayStart() { var d = new Date(); d.setHours(0, 0, 0, 0); return d.getTime(); }
   function fmtMD(t) { var d = new Date(t); return (d.getMonth() + 1) + "月" + d.getDate() + "日"; }
+  /* "2026-12-02" → "12月2日"。历史筛选的 day 用 ISO 串存（跨年不会歧义），只在显示时转中文。
+     不写成 new Date("2026-12-02") —— 那会按 UTC 解析，负时区会差一天。 */
+  function fmtDayStr(s) {
+    var p = String(s || "").split("-");
+    return p.length === 3 ? (+p[1]) + "月" + (+p[2]) + "日" : String(s || "");
+  }
 
   /* 头像底色：按 id 做 FNV-1a 哈希取色，同一个人每次颜色相同。 */
   var COLORS = [
@@ -1044,7 +1051,9 @@
     var page = o.page || 1, size = o.size || RESULT_PAGE;
     var qs = "page=" + page + "&size=" + size +
       (o.sid ? "&sid=" + encodeURIComponent(o.sid) : "") +
-      (o.q ? "&q=" + encodeURIComponent(o.q) : "");
+      (o.q ? "&q=" + encodeURIComponent(o.q) : "") +
+      (o.kw ? "&kw=" + encodeURIComponent(o.kw) : "") +
+      (o.day ? "&day=" + encodeURIComponent(o.day) : "");
     var resp = await fetch("/api/results?" + qs, { cache: "no-store" });
     if (!resp.ok) throw new Error("HTTP " + resp.status);
     return resp.json();
@@ -1154,9 +1163,13 @@
   function loadHist(reset) {
     if (!st.current) return;
     if (st.hist.sid !== st.current) {
-      st.hist = { sid: st.current, items: [], total: 0, page: 0, loading: false, error: false };
+      // 换群了，搜索词和日期跟着作废：上一个群的筛选条件留在这儿，新群里只会得到「没有匹配」
+      st.hist = { sid: st.current, kw: "", day: "", items: [], total: 0, page: 0, loading: false, error: false };
     }
-    return loadPaged(st.hist, { sid: st.current }, reset, renderHist);
+    /* kw / day 放进 query 而不是塞进 url —— loadPaged 每次翻页都用同一个 query，
+       所以「加载更多」会自动带着筛选条件，不会把没命中的记录追到第二页来。 */
+    return loadPaged(st.hist, { sid: st.current, kw: st.hist.kw, day: st.hist.day },
+                     reset, renderHist);
   }
 
   function loadSummary(reset) {
@@ -1166,7 +1179,7 @@
   /* 增删记录后，把当前看得见的区域按接口重拉一遍。 */
   function refreshResultViews() {
     if (st.current) loadLatest(st.current);
-    if (st.tab === "hist" && st.current) loadHist(true);
+    if (st.histMode && st.current) loadHist(true);
     if (st.view === "summary" && st.ptab === "all") loadSummary(true);
   }
 
@@ -2018,17 +2031,46 @@
   }
 
   /* ================= 标签 / 视图 ================= */
+  /* 历史态：不是第三个 tab，是「汇总日报」这一屏的第二种样子。
+     进：筛选行 / 已选统计 / 生成按钮 / 最近一次结果 全藏，露出「‹ 返回 + 历史记录 + 计数」；
+     出：反过来。tab 栏的高亮始终停在「汇总日报」—— 用户没离开这一屏，只是点了行里的历史。
+     force 用于换 tab / 换群时无条件回到默认视图（这两件事不该记住上次停在历史）。 */
+  function setHistMode(on, force) {
+    var v = !!on;
+    if (st.histMode === v && !force) return;
+    var entering = v && !st.histMode;   // 先从「不在历史」到「在历史」这一步，才需要重置
+    st.histMode = v;
+    $("timeRow").hidden = v;
+    $("statRow").hidden = v;
+    $("genBtn").hidden = v;
+    $("resArea").hidden = v;
+    $("histTop").hidden = !v;
+    $("histSearch").hidden = !v;
+    $("histBody").hidden = !v;
+    /* 每次进历史都从干净状态开始：清掉上回的搜索词。
+       这是用户确认过的「不记忆历史态」—— 上次搜了什么、翻到第几页都不带过来，
+       免得进去看见只有两条、还以为是数据丢了。 */
+    if (entering) {
+      st.hist.kw = "";
+      st.hist.day = "";
+      var q = $("histQ");
+      if (q) q.value = "";
+      updateHistDay();
+      closeHistCal();
+    }
+    if (v && st.current) loadHist(true);
+  }
+
   function switchTab(name) {
     st.tab = name;
     var tabs = document.querySelectorAll(".ops-head .tab");
     Array.prototype.forEach.call(tabs, function (t) { t.classList.toggle("on", t.dataset.tab === name); });
     $("pickPane").hidden = name !== "pick";
-    $("histPane").hidden = name !== "hist";
     $("cfgPane").hidden = name !== "cfg";
     $("refPane").hidden = name !== "ref";
     var tabsBox = document.querySelector(".ops-head .tabs");
     if (tabsBox) tabsBox.style.visibility = name === "cfg" ? "hidden" : "visible";
-    if (name === "hist") loadHist(true);
+    setHistMode(false, true);
     if (name === "cfg") fillCfg();
     // 切到回复参考只画骨架，不发请求 —— 用户点了「生成」才花钱
     if (name === "ref") renderRef();
@@ -2200,12 +2242,85 @@
   }
 
   /* ================= 历史（就地展开） ================= */
+  /* ===== 历史里的日期筛选 =====
+     和消息那边的 drawCal 是两套，没有合并：
+       - 那边点某天是「筛消息」，状态存 st.range[sid]；这边是「筛生成记录」，状态存 st.hist.day
+       - 那边要问 /api/activedays 给有消息的天打圆点；历史记录没有这个接口，
+         也没必要（用户确认过不标圆点），日历干净一点反而好选
+     复用同一套 .cal-pop 样式，id 和数据各走各的。 */
+  function closeHistCal() { var p = $("histCalPop"); if (p) p.remove(); }
+
+  function updateHistDay() {
+    var b = $("histDayBtn"), l = $("histDayLabel");
+    if (!b || !l) return;
+    var has = !!st.hist.day;
+    b.classList.toggle("on", has);
+    l.textContent = has ? fmtDayStr(st.hist.day) : "日期";
+    b.title = has ? "已选 " + fmtDayStr(st.hist.day) + "，点开可换或清除" : "按日期筛选";
+  }
+
+  function drawHistCal(anchor) {
+    closeHistCal();
+    closeCal();   // 两个日历不会同时开
+    var m = st.histCalMonth || new Date();
+    var y = m.getFullYear(), mo = m.getMonth();
+    var startPad = new Date(y, mo, 1).getDay();
+    var days = new Date(y, mo + 1, 0).getDate();
+    var cells = "", i;
+    for (i = 0; i < startPad; i++) cells += '<div class="cal-d off"></div>';
+    var now = new Date();
+    for (var d = 1; d <= days; d++) {
+      var dk = y + "-" + pad(mo + 1) + "-" + pad(d), cls = "cal-d";
+      if (now.getFullYear() === y && now.getMonth() === mo && now.getDate() === d) cls += " today";
+      if (st.hist.day === dk) cls += " sel";
+      cells += '<div class="' + cls + '" data-hday="' + dk + '">' + d + "</div>";
+    }
+    var pop = document.createElement("div");
+    pop.className = "cal-pop"; pop.id = "histCalPop";
+    var opsRect = $("ops").getBoundingClientRect();
+    pop.style.top = (anchor.getBoundingClientRect().bottom - opsRect.top + 6) + "px";
+    pop.style.right = "14px";
+    pop.innerHTML = '<div class="cal-head"><button class="cal-nav" data-hcal="-1">‹</button>' +
+      '<div class="cal-title">' + y + " 年 " + (mo + 1) + " 月</div>" +
+      '<button class="cal-nav" data-hcal="1">›</button></div>' +
+      '<div class="cal-grid">' + ["日", "一", "二", "三", "四", "五", "六"].map(function (w) {
+        return '<div class="cal-wd">' + w + "</div>";
+      }).join("") + cells + "</div>" +
+      (st.hist.day ? '<button class="cal-clear" data-hclear>清除日期</button>' : "");
+    $("ops").appendChild(pop);
+    pop.addEventListener("click", function (ev) {
+      ev.stopPropagation();
+      var nav = ev.target.closest("[data-hcal]");
+      if (nav) { st.histCalMonth = new Date(y, mo + Number(nav.dataset.hcal), 1); drawHistCal(anchor); return; }
+      if (ev.target.closest("[data-hclear]")) {
+        st.hist.day = ""; updateHistDay(); closeHistCal(); loadHist(true); return;
+      }
+      var dn = ev.target.closest("[data-hday]");
+      if (dn) { st.hist.day = dn.dataset.hday; updateHistDay(); closeHistCal(); loadHist(true); }
+    });
+  }
+
   function renderHist() {
     var h = st.hist;
     if (h.sid !== st.current) return;
+    var filtering = !!(h.kw || h.day);
+    var hint = h.loading && h.resetting ? "加载中…"
+      : (filtering ? "命中 " + h.total + " 份" : "共 " + h.total + " 份");
+    var cnt = $("histCount");
+    if (cnt) cnt.textContent = hint;
+    /* 搜索框写在 index.html 里（不随列表重绘），所以不再需要「接回焦点和光标」那一套。
+       只有一种情况要主动同步：换群时 h.kw 被清空，框里还留着上个群的关键词 ——
+       正在输入时不动它，否则刚敲的字会被抹掉。 */
+    var q = $("histQ");
+    if (q && document.activeElement !== q && q.value !== h.kw) q.value = h.kw;
+    // 空态分三种：这天没有、词没有匹配、这个群还没有 —— 说清楚是哪一种，别都写「没有匹配」
+    var empty = h.kw && h.day ? fmtDayStr(h.day) + " 里没有匹配的记录"
+      : h.kw ? "没有匹配的记录"
+        : h.day ? fmtDayStr(h.day) + " 没有生成记录"
+          : '这个群还没有总结<br><span style="font-size:var(--fs-sm)">勾选消息后点上面的生成</span>';
     $("histBody").innerHTML = h.items.length
       ? resultList(h.items, RESULT_AREAS.hist, h)
-      : listHint(h, '这个群还没有总结<br><span style="font-size:var(--fs-sm)">在「选择」里勾选消息后生成</span>', "34px");
+      : listHint(h, empty, "34px");
   }
 
   /* ================= 汇总中心 ================= */
@@ -2231,7 +2346,7 @@
     var typed = box ? box.value : s.q;
     var caret = focused ? box.selectionStart : null;
     var hint = s.loading && s.resetting ? "加载中…" : (s.q ? "搜到 " + s.total + " 份" : "共 " + s.total + " 份");
-    var html = '<div class="sum-toolbar"><input class="sum-search" id="sumQ" placeholder="搜索会话名" value="' + esc(typed) + '">' +
+    var html = '<div class="sum-toolbar"><input class="sum-search" id="sumQ" placeholder="搜索会话名" maxlength="100" value="' + esc(typed) + '">' +
       '<span class="sum-hint">' + hint + "</span></div>";
     html += s.items.length
       ? resultList(s.items, RESULT_AREAS.summary, s)
@@ -2978,6 +3093,7 @@
   function closeCal() { var p = $("calPop"); if (p) p.remove(); }
   function drawCal(anchor) {
     closeCal();
+    closeHistCal();   // 两个日历不会同时开
     var y = st.calMonth.getFullYear(), mo = st.calMonth.getMonth();
     var startPad = new Date(y, mo, 1).getDay();
     var days = new Date(y, mo + 1, 0).getDate();
@@ -3812,7 +3928,10 @@
     st.latest = { sid: st.current, rec: Object.assign({}, rec), loading: false, error: false };
     renderResult();
     saveResult(rec).then(function () {
-      if (st.tab === "hist") loadHist(true);
+      /* 重拉前先清掉历史里的搜索词。否则刚生成完切去看历史，这条被搜索框
+         挡在外面（列表里没有），表现就像「没保存」—— 这个误会比丢一次搜索词贵。 */
+      st.hist.kw = "";
+      if (st.histMode) loadHist(true);
     }, function (e) {
       toast("总结已生成，但保存失败：" + e.message);
     });
@@ -3915,14 +4034,18 @@
     });
 
 
-    /* 四个筛选按钮（未读/今日/昨日/近三天/日期）共用一套逻辑：
-       都通过 data-range 找到对应的范围描述，再交给 applyRange。 */
+    /* 筛选行按钮（未读/今日/昨日/近三天/日期/历史）共用一套点击处理。
+       历史挂在同一行但语义不同：它不筛消息，而是把整屏换成历史列表，
+       所以在 rangeOf 之前先拦下来 —— 交给 rangeOf 只会返回空、点了没反应。 */
     document.querySelector("#pickPane .time-row").addEventListener("click", function (e) {
       var b = e.target.closest("[data-range]");
       if (!b) return;
+      if (b.dataset.range === "hist") { setHistMode(true); return; }
       var r = rangeOf(b.dataset.range);
       if (r) { applyRange(r); closeCal(); }
     });
+
+    $("histBack").addEventListener("click", function () { setHistMode(false); });
 
     $("exportBtn").addEventListener("click", exportMarkdown);
 
@@ -3990,6 +4113,7 @@
     });
     document.addEventListener("click", function (e) {
       if (!e.target.closest("#calPop") && !e.target.closest("#calBtn")) closeCal();
+      if (!e.target.closest("#histCalPop") && !e.target.closest("#histDayBtn")) closeHistCal();
     });
 
     $("navSummary").addEventListener("click", function () { setView("summary"); });
@@ -4026,6 +4150,36 @@
       var t = e.target.closest("[data-tog]");
       if (!t) return;
       toggleTask(t.dataset.tog, t.checked);
+    });
+
+    /* 历史搜索：跟汇总中心同一条路子，停手 300ms 再从第 1 页重拉。
+       kw 必须存进 st.hist.kw，不能只读输入框的值 —— 删完记录会走
+       refreshResultViews() → loadHist(true)，那时候从 DOM 读，搜索词就丢了，
+       界面会莫名其妙变回「共 23 份」。
+       这里不清 st.histOpen 会让展开的那条错位到另一条记录上，一并清掉。 */
+    $("histSearch").addEventListener("input", function (e) {
+      if (e.target.id !== "histQ") return;
+      var v = e.target.value;
+      clearTimeout(st.histQTimer);
+      st.histQTimer = setTimeout(function () {
+        if (v.trim() === st.hist.kw) return;
+        st.hist.kw = v.trim();
+        st.histOpen = null;
+        loadHist(true);
+      }, 300);
+    });
+
+    /* 历史的日期按钮：点开月历，再点一次关掉（跟消息那边的 #calBtn 一致）。
+       有选中日期时从那个月翻开，否则从本月 —— 否则选了 11 月的日子，
+       下次点开又跳回 12 月，想改还得自己往前翻。 */
+    $("histDayBtn").addEventListener("click", function (e) {
+      e.stopPropagation();
+      if ($("histCalPop")) { closeHistCal(); return; }
+      var d = st.hist.day
+        ? new Date(+st.hist.day.slice(0, 4), +st.hist.day.slice(5, 7) - 1, +st.hist.day.slice(8, 10))
+        : new Date();
+      st.histCalMonth = new Date(d.getFullYear(), d.getMonth(), 1);
+      drawHistCal(e.currentTarget);
     });
 
     /* 外观切换从顶部的月亮图标移到设置页 —— 这是个很少改的偏好，
